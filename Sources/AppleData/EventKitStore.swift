@@ -73,7 +73,8 @@
                 location: e.location,
                 notes: e.notes,
                 calendar: e.calendar?.title ?? "",
-                attendees: (e.attendees ?? []).compactMap(\.name))
+                attendees: (e.attendees ?? []).compactMap(\.name),
+                isAllDay: e.isAllDay)
         }
 
         // MARK: Reminders

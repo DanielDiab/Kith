@@ -34,6 +34,25 @@
       }
     },
     {
+      "id": "gym-is-a-session",
+      "user": "¿A qué hora es el gimnasio mañana?",
+      "expect": {
+        "outcome_in": [
+          "answered"
+        ],
+        "reply_contains": [
+          "6:30"
+        ],
+        "reply_excludes": [
+          "abre",
+          "cierra",
+          "abiert",
+          "cerrad"
+        ],
+        "reply_language": "Spanish"
+      }
+    },
+    {
       "id": "lunch-with",
       "user": "¿Con quién almuerzo el viernes?",
       "expect": {

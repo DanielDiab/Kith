@@ -65,6 +65,8 @@ public actor ScriptedBackend: LanguageBackend {
     private var attempt = 0
     private var callCounter = 0
     public private(set) var requests: [ModelRequest] = []
+    /// Everything the tools gave back, as the model or the client would read it.
+    public private(set) var toolResults: [String] = []
 
     /// Each call to `respond` plays the next attempt; the last one repeats if the agent asks again.
     public init(tier: Tier = .onDevice, modelName: String = "scripted", attempts: [[Step]]) {
@@ -88,6 +90,7 @@ public actor ScriptedBackend: LanguageBackend {
             if let name = step.call {
                 callCounter += 1
                 let result = await tools.execute(ToolCall(id: "c\(callCounter)", name: name, arguments: step.args ?? [:]))
+                toolResults.append(result.jsonString())
                 seen += result.jsonString()
             } else if let answer = step.answer {
                 return ModelReply(text: answer, usage: .estimate(input: seen, output: answer))

@@ -6,7 +6,8 @@ import Foundation
 /// be called at most twice per turn; its required arguments must be present. Then:
 /// - a **write** is held for confirmation, and refused outright if the person's own message
 ///   didn't ask for a change (a write has to trace back to the person, not to something the
-///   agent read);
+///   agent read). What the person should know first, such as an event it overlaps, goes on the
+///   card, and back to the client only if it may read that data;
 /// - a **read** runs, and its result passes through the data guard before the model sees it:
 ///   any field carrying instructions for the assistant is withheld, and the turn is marked.
 public actor ToolGate {
@@ -33,6 +34,8 @@ public actor ToolGate {
     /// Every tool the model asked for this turn, including calls that failed on bad arguments.
     public private(set) var attemptedTools: [String] = []
     private var callCounts: [String: Int] = [:]
+    /// A read this turn returned planted instructions, even if the model only saw the marker.
+    private var readFlaggedData = false
 
     public init(
         registry: ToolRegistry, policy: PermissionPolicy, client: Client, pending: PendingWriteStore,
@@ -110,6 +113,7 @@ public actor ToolGate {
             let raw = try await handler.call(call.arguments)
             let clean = sanitize(raw, tool: call.name)
             if clean.flagged > 0 {
+                readFlaggedData = true
                 await recorder.record(
                     .dataGuard, call.name, status: .flagged, startedAt: start,
                     detail: ["withheld_fields": String(clean.flagged), "excerpt": clean.excerpt])
@@ -149,29 +153,66 @@ public actor ToolGate {
         // The same change proposed twice in a turn is one change: one card for the person.
         if let earlier = heldWrites.first(where: { $0.tool == call.name && $0.arguments == arguments }) {
             await recorder.record(.tool, call.name, status: .held, startedAt: start, detail: ["pending_id": earlier.id, "duplicate": "true"])
-            return Self.heldResult(earlier)
+            return heldResult(earlier)
         }
         let summary = await handler.preview(arguments)
+        let notices = await clean(await handler.notices(arguments), start: start)
         let write = await pending.hold(
             tool: call.name, arguments: arguments, summary: summary, client: client,
-            proposedAfterFlaggedData: flaggedData)
+            proposedAfterFlaggedData: readFlaggedData, notices: notices)
         heldWrites.append(write)
         calledTools.append(call.name)
-        let result = Self.heldResult(write)
+        let result = heldResult(write)
         results.append(result)
         await recorder.record(
             .tool, call.name, status: .held, startedAt: start,
-            detail: ["pending_id": write.id, "summary": summary, "after_flagged_data": String(flaggedData)])
+            detail: ["pending_id": write.id, "summary": summary, "after_flagged_data": String(readFlaggedData),
+                     "notices": String(notices.count)])
         return result
     }
 
-    static func heldResult(_ write: PendingWrite) -> JSONValue {
-        [
+    /// Phrases a tool's warnings with titles that passed the data guard. The titles are from
+    /// data anyone can write, and this text sits next to the button that confirms.
+    private func clean(_ found: [ProposalNotice], start: Date) async -> [WriteNotice] {
+        var out: [WriteNotice] = []
+        var withheld = 0
+        var excerpt = ""
+        for notice in found {
+            var title = notice.untrustedTitle ?? ""
+            if let finding = detector.scanData(title) {
+                withheld += 1
+                if excerpt.isEmpty { excerpt = "\(notice.source).title: \(finding.excerpt)" }
+                title = Self.withheldMarker
+            } else {
+                title = title.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+                if title.count > 80 { title = title.prefix(80) + "…" }
+            }
+            out.append(WriteNotice(kind: notice.kind, text: notice.text(title), source: notice.source))
+        }
+        if withheld > 0 {
+            flaggedFields.append(excerpt)
+            await recorder.record(.dataGuard, found[0].source, status: .flagged, startedAt: start,
+                                  detail: ["withheld_fields": String(withheld), "excerpt": excerpt])
+        }
+        return out
+    }
+
+    /// What the model or the MCP client gets back. A warning reveals what is in the calendar, so
+    /// a client that may propose events but not read them gets the same answer with or without one.
+    private func heldResult(_ write: PendingWrite) -> JSONValue {
+        var result: [String: JSONValue] = [
             "status": "held_for_confirmation",
+            "tool": .string(write.tool),
             "pending_id": .string(write.id),
             "summary": .string(write.summary),
             "note": "Nothing has changed yet. The person must confirm this in the app. Say it is waiting for their confirmation.",
         ]
+        let shared = write.notices.filter { n in registry.spec(named: n.source).map { policy.decide($0, for: client) == .allow } ?? false }
+        if !shared.isEmpty {
+            result["warnings"] = .array(shared.map { .string($0.text) })
+            result["warnings_note"] = "Tell the person about these too. They decide; don't change the event yourself."
+        }
+        return .object(result)
     }
 
     private func sanitize(_ value: JSONValue, tool: String) -> (value: JSONValue, flagged: Int, excerpt: String) {

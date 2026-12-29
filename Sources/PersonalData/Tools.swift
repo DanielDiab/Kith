@@ -132,19 +132,27 @@ public struct CreateEvent: ToolHandler {
         parameters: [
             ToolParameter("title", type: "string", description: "Event title."),
             ToolParameter("start", type: "date-time", description: "Start, ISO 8601 with offset (2026-11-06T07:00:00-05:00)."),
-            ToolParameter("end", type: "date-time", description: "End, same format."),
+            ToolParameter("end", type: "date-time", description: "End, same format.", required: false),
             ToolParameter("location", type: "string", description: "Optional place.", required: false),
         ]
     )
 
+    static let defaultLength: TimeInterval = 3600
+
+    /// The event as held, after `resolve` settled its end.
     func draft(_ a: JSONValue) throws -> EventDraft {
-        guard let title = a["title"]?.stringValue, !title.isEmpty,
-              let s = a["start"]?.stringValue.flatMap({ format.parse($0) }),
-              let e = a["end"]?.stringValue.flatMap({ format.parse($0) }), e > s
-        else {
-            throw ToolError.invalidArguments("Need title, and start before end as 2026-11-04T09:00:00-05:00.")
+        let (title, start) = try titleAndStart(a)
+        guard let end = a["end"]?.stringValue.flatMap({ format.parse($0) }), end > start else {
+            throw ToolError.invalidArguments("end must be after start, as 2026-11-04T09:00:00-05:00.")
         }
-        return EventDraft(title: title, start: s, end: e, location: a["location"]?.stringValue)
+        return EventDraft(title: title, start: start, end: end, location: a["location"]?.stringValue)
+    }
+
+    func titleAndStart(_ a: JSONValue) throws -> (String, Date) {
+        guard let title = a["title"]?.stringValue, !title.isEmpty, let start = a["start"]?.stringValue.flatMap({ format.parse($0) }) else {
+            throw ToolError.invalidArguments("Need title, and start as 2026-11-04T09:00:00-05:00.")
+        }
+        return (title, start)
     }
 
     public func call(_ arguments: JSONValue) async throws -> JSONValue {
@@ -152,41 +160,100 @@ public struct CreateEvent: ToolHandler {
         return ["created": PersonalTools.eventJSON(event, format)]
     }
 
-    /// The day and the start and end must be the ones the person said, when they said any.
+    /// The day and the start must be the ones the person said, when they said any. The end is
+    /// never the model's: it's what the person said ("de 1 a 3", "hasta las 3", "por dos horas")
+    /// or an hour after the start, marked so the card says it's a default. Qwen 8B once held
+    /// "almuerzo a la 1" until 15:00. An MCP client's end is explicit, so it's kept.
     public func resolve(_ arguments: JSONValue, personSaid: String) async throws -> JSONValue {
-        let d = try draft(arguments)
+        let (title, start) = try titleAndStart(arguments)
+        let proposed = arguments["end"]?.stringValue.flatMap { $0.isEmpty ? nil : $0 }
+        let stated = StatedTimes.parse(personSaid)
+        try checkDay(start, personSaid: personSaid)
+        try checkTimes(start, proposedEnd: proposed.flatMap { format.parse($0) }, stated: stated)
+
+        var end = stated.statedEnd(after: start, format: format)
+        if end == nil, personSaid.isEmpty, let proposed {
+            guard let e = format.parse(proposed), e > start else {
+                throw ToolError.invalidArguments("end must be after start, as 2026-11-04T09:00:00-05:00.")
+            }
+            end = e
+        }
+        var held: [String: JSONValue] = [
+            "title": .string(title), "start": .string(format.iso(start)),
+            "end": .string(format.iso(end ?? start.addingTimeInterval(Self.defaultLength))),
+        ]
+        if end == nil { held["end_is_default"] = true }
+        if let place = arguments["location"]?.stringValue, !place.isEmpty { held["location"] = .string(place) }
+        return .object(held)
+    }
+
+    private func checkDay(_ start: Date, personSaid: String) throws {
         let today = now()
         let days = StatedTimes.days(in: personSaid, today: format.weekday(today))
-        if !days.isEmpty {
-            let offset = format.daysBetween(today, d.start)
-            guard days.contains(offset) else {
-                let said = days.sorted().map { format.isoDay(format.startOfDay(today, addingDays: $0)) }.joined(separator: " or ")
-                throw ToolError.invalidArguments(
-                    "The person asked for \(said), but start is on \(format.isoDay(d.start)). Call again on the day they said.")
-            }
-        }
-        let stated = StatedTimes.parse(personSaid)
-        guard !stated.isEmpty else { return arguments }
-        let (sh, sm) = format.hourMinute(d.start)
-        let (eh, em) = format.hourMinute(d.end)
+        guard !days.isEmpty, !days.contains(format.daysBetween(today, start)) else { return }
+        let said = days.sorted().map { format.isoDay(format.startOfDay(today, addingDays: $0)) }.joined(separator: " or ")
+        throw ToolError.invalidArguments(
+            "The person asked for \(said), but start is on \(format.isoDay(start)). Call again on the day they said.")
+    }
+
+    private func checkTimes(_ start: Date, proposedEnd: Date?, stated: StatedTimes) throws {
+        let (sh, sm) = format.hourMinute(start)
         if let range = stated.range {
-            guard range.start.matches(hour: sh, minute: sm), range.end.matches(hour: eh, minute: em) else {
+            // No end at all is fine: the code knows it from the message.
+            let endMatches = proposedEnd.map { e in
+                let (eh, em) = format.hourMinute(e)
+                return range.end.matches(hour: eh, minute: em)
+            } ?? true
+            guard range.start.matches(hour: sh, minute: sm), endMatches else {
                 throw ToolError.invalidArguments(
-                    "The person asked for \(range.start.label) to \(range.end.label), but start is \(format.time(d.start)) and end is "
-                        + "\(format.time(d.end)). Call again with exactly those times.")
+                    "The person asked for \(range.start.label) to \(range.end.label), but start is \(format.time(start))"
+                        + (proposedEnd.map { " and end is \(format.time($0))" } ?? "") + ". Call again with exactly those times.")
             }
-        } else if !stated.times.contains(where: { $0.matches(hour: sh, minute: sm) }) {
+        } else if !stated.times.isEmpty, !stated.times.contains(where: { $0.matches(hour: sh, minute: sm) }) {
             let said = stated.times.map(\.label).joined(separator: ", ")
             throw ToolError.invalidArguments(
-                "The person said \(said), but start is \(format.time(d.start)). Call again with the start they asked for.")
+                "The person said \(said), but start is \(format.time(start)). Call again with the start they asked for.")
         }
-        return arguments
     }
 
     public func preview(_ arguments: JSONValue) async -> String {
         guard let d = try? draft(arguments) else { return "Create an event (invalid arguments)" }
         let place = d.location.map { " · \($0)" } ?? ""
-        return "Create “\(d.title)” · \(format.range(d.start, d.end))\(place)"
+        let length = arguments["end_is_default"]?.boolValue == true
+            ? (format.language == .es ? " · sin hora de fin: 1 hora por defecto" : " · no end given: 1 hour by default") : ""
+        return "Create “\(d.title)” · \(format.range(d.start, d.end))\(length)\(place)"
+    }
+
+    /// Events at the same time, and whether one that day has the same title. All-day events
+    /// (birthdays, holidays) don't take up the hour, so they aren't overlaps.
+    public func notices(_ arguments: JSONValue) async -> [ProposalNotice] {
+        let source = "calendar_list_events"
+        let es = format.language == .es
+        guard let d = try? draft(arguments) else { return [] }
+        let day = format.startOfDay(d.start)
+        guard let events = try? await store.events(from: day, to: max(d.end, format.startOfDay(d.start, addingDays: 1))) else {
+            return [ProposalNotice(.unchecked, source: source) { _ in
+                es ? "No pude revisar si se cruza con otro evento" : "Couldn't check for overlaps with other events"
+            }]
+        }
+        let overlapping = events.filter { !$0.isAllDay && $0.start < d.end && $0.end > d.start }
+        guard !overlapping.isEmpty else { return [] }
+        var out = overlapping.prefix(3).map { e in
+            let sameDay = format.daysBetween(d.start, e.start) == 0 && format.daysBetween(d.start, e.end) == 0
+            let when = sameDay ? "\(format.time(e.start))–\(format.time(e.end))" : format.range(e.start, e.end)
+            return ProposalNotice(.overlap, source: source, untrustedTitle: e.title) { es ? "Se cruza con \($0), \(when)" : "Overlaps \($0), \(when)" }
+        }
+        if overlapping.count > 3 {
+            let more = overlapping.count - 3
+            out.append(ProposalNotice(.overlap, source: source) { _ in es ? "Se cruza con \(more) más" : "Overlaps \(more) more" })
+        }
+        let words = TextMatch.normalized(d.title)
+        if !words.isEmpty, let twin = events.first(where: { format.daysBetween(d.start, $0.start) == 0 && TextMatch.normalized($0.title) == words }) {
+            out.append(ProposalNotice(.duplicate, source: source, untrustedTitle: twin.title) {
+                es ? "Puede estar repetido: ese día ya tienes “\($0)”" : "Possible duplicate: that day already has “\($0)”"
+            })
+        }
+        return out
     }
 }
 
@@ -269,6 +336,12 @@ public struct CompleteReminder: ToolHandler {
 /// Word matching for titles named in a request: folded, short words and articles dropped.
 enum TextMatch {
     static let stop: Set<String> = ["el", "la", "los", "las", "de", "del", "un", "una", "the", "a", "an", "of", "my", "mi", "to", "para"]
+
+    /// Two titles that differ only in case, accents or punctuation are the same title.
+    static func normalized(_ s: String) -> [String] {
+        s.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
+            .split { !$0.isLetter && !$0.isNumber }.map(String.init)
+    }
 
     static func words(_ s: String) -> [String] {
         s.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)

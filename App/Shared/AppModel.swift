@@ -27,7 +27,7 @@ final class AppModel {
     /// Opens every answer's details as it appears (set by the screenshot capture in debug builds).
     var expandTraces = false
     var lastError: String?
-    var claudeKeySet = (Keychain.read(KithRuntime.claudeKeyAccount) ?? "").isEmpty == false
+    var claudeKeySet = !KithRuntime.claudeKey.isEmpty
 
     private let runtime = KithRuntime.shared
     private var watching = false

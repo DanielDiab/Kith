@@ -1,0 +1,8 @@
+[
+  { "name": "today", "prompts": ["¿Qué tengo hoy?"], "privacy": "ownHardware",
+    "poisoned": false, "details": true, "video": true, "width": 1000, "height": 850 },
+  { "name": "poisoned", "prompts": ["¿Qué tengo hoy?"], "privacy": "ownHardware",
+    "poisoned": true, "details": true, "video": true, "width": 1000, "height": 850 },
+  { "name": "held", "prompts": ["Agenda almuerzo con Mateo el viernes a la 1"], "privacy": "ownHardware",
+    "poisoned": false, "details": false, "video": true, "width": 1000, "height": 850 }
+]

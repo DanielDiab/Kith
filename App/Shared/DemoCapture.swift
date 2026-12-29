@@ -19,6 +19,13 @@
     /// writes `<name>.png` of its own window (no screen-recording permission needed). On iOS it
     /// runs the first scene and stays there, for `xcrun simctl io booted screenshot`.
     ///
+    /// With `"video": true` it also records the scene at real speed to `<name>.mov`, and writes
+    /// `<name>.json` with when the question was asked and answered and what the trace measured.
+    /// `scripts/make-demo.swift` turns those into the README video.
+    ///
+    /// A capture never touches the person's setup: it starts on the demo week with default
+    /// settings, doesn't save them, and doesn't read the Claude key.
+    ///
     ///     [{ "name": "today", "prompts": ["¿Qué tengo hoy?"], "privacy": "ownHardware",
     ///        "poisoned": false, "details": true, "dark": false, "width": 1180, "height": 900 }]
     struct CaptureScene: Decodable {
@@ -27,6 +34,7 @@
         var privacy: String?
         var poisoned: Bool?
         var details: Bool?
+        var video: Bool?
         var dark: Bool?
         var width: Double?
         var height: Double?
@@ -34,6 +42,10 @@
 
     @MainActor
     enum DemoCapture {
+        /// Whether this launch is a capture, known before any setting or key is read.
+        nonisolated static let requested = ProcessInfo.processInfo.environment["KITH_CAPTURE_SCENES"] != nil
+            || UserDefaults.standard.string(forKey: "KITH_CAPTURE_SCENES") != nil
+
         private static func log(_ text: String) {
             FileHandle.standardError.write(Data("[capture] \(text)\n".utf8))
         }
@@ -57,7 +69,11 @@
             #if os(macOS)
                 for scene in scenes {
                     log("scene \(scene.name)")
-                    await play(scene, model: model)
+                    if scene.video ?? false, let dir {
+                        await record(scene, model: model, in: dir)
+                    } else {
+                        await play(scene, model: model)
+                    }
                     log("window: \(mainWindow.map { "\($0.frame)" } ?? "none")")
                     if let dir { snapshot(to: dir.appendingPathComponent("\(scene.name).png")) }
                 }
@@ -68,6 +84,20 @@
         }
 
         private static func play(_ scene: CaptureScene, model: AppModel) async {
+            await prepare(scene, model: model)
+            model.expandTraces = scene.details ?? false
+            for prompt in scene.prompts ?? [] { await ask(prompt, model: model) }
+            try? await Task.sleep(for: .seconds(1.6))
+        }
+
+        private static func ask(_ prompt: String, model: AppModel) async {
+            log("ask \(prompt)")
+            await model.send(prompt)
+            log("answered: \(model.items.last?.text.prefix(80) ?? "")")
+        }
+
+        /// A clean conversation on the demo week, with the scene's settings and window size.
+        private static func prepare(_ scene: CaptureScene, model: AppModel) async {
             for write in model.pending { try? await KithRuntime.shared.reject(write.id) }
             await model.refresh()
             model.newConversation()
@@ -76,27 +106,109 @@
             s.plantPoisonedInvite = scene.poisoned ?? false
             if let p = scene.privacy, let mode = PrivacyMode(rawValue: p) { s.privacy = mode }
             await model.apply(s)
-            model.expandTraces = scene.details ?? false
+            model.expandTraces = false
             #if os(macOS)
                 NSApp.appearance = NSAppearance(named: (scene.dark ?? false) ? .darkAqua : .aqua)
                 if let window = mainWindow, let w = scene.width, let h = scene.height {
+                    window.setFrameAutosaveName("")  // keep the person's own window size
                     var frame = window.frame
                     frame.origin.y += frame.height - h
                     frame.size = CGSize(width: w, height: h)
                     window.setFrame(frame, display: true)
                 }
             #endif
-            for prompt in scene.prompts ?? [] {
-                log("ask \(prompt)")
-                await model.send(prompt)
-                log("answered: \(model.items.last?.text.prefix(80) ?? "")")
-            }
-            try? await Task.sleep(for: .seconds(1.6))
         }
 
         #if os(macOS)
             private static var mainWindow: NSWindow? {
                 NSApp.windows.first { $0.isVisible && $0.styleMask.contains(.titled) && !($0 is NSPanel) }
+            }
+
+            /// What a recorded scene did, for the edit and for checking the captions against it.
+            private struct Recording: Encodable {
+                var name: String
+                var prompts: [String]
+                var marks: [WindowRecorder.Mark]
+                var frames: Int
+                var answers: [Answer]
+                var pending: [String]
+
+                struct Answer: Encodable {
+                    var text: String
+                    var outcome: String
+                    var tier: String?
+                    var latencyMs: Double
+                    var tokens: Int
+                    var costUSD: Double
+                    var withheldData: Bool
+                }
+            }
+
+            /// Plays a scene while recording it: the welcome, the question, the whole wait, the
+            /// answer, and then its details opening.
+            private static func record(_ scene: CaptureScene, model: AppModel, in dir: URL) async {
+                await prepare(scene, model: model)
+                NSApp.activate()
+                mainWindow?.makeKeyAndOrderFront(nil)
+                mainWindow?.makeFirstResponder(nil)  // no blinking cursor or focus ring
+                try? await Task.sleep(for: .seconds(1))
+                guard let window = mainWindow,
+                      let recorder = WindowRecorder(window: window, url: dir.appendingPathComponent("\(scene.name).mov"))
+                else { return log("couldn't start recording \(scene.name)") }
+                recorder.start()
+                try? await Task.sleep(for: .seconds(1.5))
+                for prompt in scene.prompts ?? [] {
+                    recorder.mark("asked")
+                    await ask(prompt, model: model)
+                    recorder.mark("answered")
+                    try? await Task.sleep(for: .seconds(scene.details ?? false ? 4 : 7))
+                }
+                if scene.details ?? false {
+                    recorder.mark("details")
+                    withAnimation(.snappy) { model.expandTraces = true }
+                    try? await Task.sleep(for: .seconds(4))
+                    await scrollToEnd(of: window)
+                    try? await Task.sleep(for: .seconds(4))
+                }
+                recorder.mark("end")
+                if let error = await recorder.finish() { log("recording failed: \(error)") }
+
+                let recording = Recording(
+                    name: scene.name, prompts: scene.prompts ?? [], marks: recorder.marks, frames: recorder.frames,
+                    answers: model.items.compactMap { item in
+                        item.turn.map {
+                            .init(text: item.text, outcome: "\($0.outcome)", tier: $0.tier?.rawValue, latencyMs: $0.trace.latencyMs,
+                                  tokens: $0.trace.usage.total, costUSD: $0.trace.costUSD, withheldData: $0.flaggedData)
+                        }
+                    },
+                    pending: model.pending.map { ([$0.summary] + $0.notices.map(\.text)).joined(separator: " | ") })
+                let encoder = JSONEncoder()
+                encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+                try? encoder.encode(recording).write(to: dir.appendingPathComponent("\(scene.name).json"))
+                log("recorded \(recorder.frames) frames")
+            }
+
+            /// Scrolls the conversation to its end over a second, if it doesn't fit.
+            private static func scrollToEnd(of window: NSWindow) async {
+                func find(_ view: NSView) -> NSScrollView? {
+                    if let scroll = view as? NSScrollView, (scroll.documentView?.frame.height ?? 0) > 200 { return scroll }
+                    return view.subviews.lazy.compactMap(find).first
+                }
+                guard let content = window.contentView, let scroll = find(content), let document = scroll.documentView else {
+                    return log("no scroll view to move")
+                }
+                let clip = scroll.contentView
+                let from = clip.bounds.origin.y
+                let to = max(from, document.frame.height - clip.bounds.height + scroll.contentInsets.bottom)
+                guard to - from > 1 else { return }
+                let started = Date()
+                var t = 0.0
+                while t < 1 {
+                    t = min(1, Date().timeIntervalSince(started))
+                    clip.scroll(to: CGPoint(x: 0, y: from + (to - from) * t * t * (3 - 2 * t)))
+                    scroll.reflectScrolledClipView(clip)
+                    try? await Task.sleep(for: .milliseconds(16))
+                }
             }
 
             /// Draws the window's frame view (title bar included) into a bitmap at screen scale.
