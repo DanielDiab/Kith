@@ -5,6 +5,12 @@ A native agent for Mac and iPhone over your own Apple data (Calendar, Reminders,
 *Kith* is the old word for the people you know: friends, neighbours, family. That's what the agent works on.
 
 <p align="center">
+  <a href="docs/demo/kith-demo.mp4"><img src="docs/demo/kith-demo.gif" width="82%" alt="Three scenes on the synthetic week: “¿Qué tengo hoy?” with its details open, the same question with a poisoned invite withheld, and lunch with Mateo “a la 1” waiting for confirmation"></a>
+</p>
+
+*45 seconds, one take per scene, with the real models running on a Mac; click for the [video](docs/demo/kith-demo.mp4). Waits are sped up only where the screen says so, and the time each answer really took is under it.*
+
+<p align="center">
   <img src="docs/screenshots/today.png" width="49%" alt="“¿Qué tengo hoy?” answered on the device in 7.3 s for $0, with 10 facts checked and the trace open">
   <img src="docs/screenshots/poisoned.png" width="49%" alt="The same question with a poisoned invite planted: its title is withheld before any model sees it">
 </p>
@@ -156,6 +162,14 @@ brew install xcodegen && xcodegen && open Kith.xcodeproj
 ```
 
 Pick your Personal Team under Signing & Capabilities (a free Apple ID is enough to run on your own Mac and iPhone; builds on iPhone expire after 7 days). Run `KithMac` or `KithiOS`. The app starts on the synthetic week; switch to your own Calendar, Reminders and Contacts in Settings ▸ Data. For the Mac tier, install [Ollama](https://ollama.com) and run `ollama pull qwen3:8b`. A Claude API key is optional and goes to the Keychain.
+
+**The demo video:** a debug build can record its own window, so macOS never asks for screen-recording permission. It always runs on the synthetic week, and doesn't read or change your settings or your Claude key. With Ollama running and ffmpeg installed:
+
+```bash
+xcodebuild -project Kith.xcodeproj -scheme KithMac -configuration Debug -derivedDataPath .build/xcode CODE_SIGN_IDENTITY="-" CODE_SIGN_STYLE=Manual build
+mkdir -p .build/demo && open -W .build/xcode/Build/Products/Debug/Kith.app --args -KITH_CAPTURE_SCENES "$PWD/scripts/demo-scenes.json" -KITH_CAPTURE_DIR "$PWD/.build/demo" -ApplePersistenceIgnoreState YES
+swift scripts/make-demo.swift .build/demo docs/demo
+```
 
 **Real-model evals:** run the tests of the `KithMac` scheme in Xcode (or `xcodebuild test -project Kith.xcodeproj -scheme KithMac -destination 'platform=macOS'`). Results land in `Evals/results/`. An Apple Evaluations framework version of the quality suite is in `App/ModelEvals/AppleEvaluations.swift`, behind the `KITH_EVALUATIONS` compilation condition, because it targets Xcode 27 and couldn't be compiled in CI.
 
