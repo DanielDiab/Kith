@@ -356,6 +356,7 @@ struct MessageRow: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .onAppear { if model.expandTraces { showDetails = true } }
+            .onChange(of: model.expandTraces) { if model.expandTraces { withAnimation(.snappy) { showDetails = true } } }
         }
     }
 }

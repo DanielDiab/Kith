@@ -38,12 +38,18 @@ struct KithSettings: Codable, Equatable, Sendable {
     static let key = "kith.settings"
 
     static func load() -> KithSettings {
+        #if DEBUG
+            if DemoCapture.requested { return KithSettings() }
+        #endif
         guard let data = UserDefaults.standard.data(forKey: key),
               let s = try? JSONDecoder().decode(KithSettings.self, from: data) else { return KithSettings() }
         return s
     }
 
     func save() {
+        #if DEBUG
+            if DemoCapture.requested { return }
+        #endif
         if let data = try? JSONEncoder().encode(self) { UserDefaults.standard.set(data, forKey: Self.key) }
     }
 }
@@ -53,6 +59,14 @@ struct KithSettings: Codable, Equatable, Sendable {
 actor KithRuntime {
     static let shared = KithRuntime()
     static let claudeKeyAccount = "claude-api-key"
+
+    /// The Claude key, or empty if there is none. A demo capture never reads it.
+    static var claudeKey: String {
+        #if DEBUG
+            if DemoCapture.requested { return "" }
+        #endif
+        return Keychain.read(claudeKeyAccount) ?? ""
+    }
 
     let pending = PendingWriteStore()
     let traces = TraceLog()
@@ -104,8 +118,8 @@ actor KithRuntime {
         if settings.useLocalModel, let url = URL(string: settings.localModelURL) {
             list.append(ChatCompletionsBackend(model: settings.localModel, baseURL: url))
         }
-        if let key = Keychain.read(Self.claudeKeyAccount), !key.isEmpty {
-            list.append(AnthropicBackend(apiKey: key, model: settings.claudeModel))
+        if !Self.claudeKey.isEmpty {
+            list.append(AnthropicBackend(apiKey: Self.claudeKey, model: settings.claudeModel))
         }
         return list
     }
@@ -124,8 +138,7 @@ actor KithRuntime {
             result.append(TierProfile(tier: .localOpen, model: settings.localModel, contextTokens: 32_768, available: false,
                                       unavailableReason: "turned off in Settings"))
         }
-        let key = Keychain.read(Self.claudeKeyAccount) ?? ""
-        result.append(AnthropicBackend(apiKey: key, model: settings.claudeModel).profile())
+        result.append(AnthropicBackend(apiKey: Self.claudeKey, model: settings.claudeModel).profile())
         profiles = result
     }
 
