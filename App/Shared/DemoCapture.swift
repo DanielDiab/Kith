@@ -181,7 +181,7 @@
                                   tokens: $0.trace.usage.total, costUSD: $0.trace.costUSD, withheldData: $0.flaggedData)
                         }
                     },
-                    pending: model.pending.map(\.summary))
+                    pending: model.pending.map { ([$0.summary] + $0.notices.map(\.text)).joined(separator: " | ") })
                 let encoder = JSONEncoder()
                 encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
                 try? encoder.encode(recording).write(to: dir.appendingPathComponent("\(scene.name).json"))

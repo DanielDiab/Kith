@@ -24,9 +24,16 @@ public struct EvalSuite: Codable, Sendable {
         public var fixtures: Fixtures?
         /// Tiers whose backend is reported unavailable ("Apple Intelligence is off").
         public var unavailable: [Tier]?
+        /// Tools the person keeps from MCP clients.
+        public var hiddenFromMCP: [String]?
         /// Script per tier: each inner list is one attempt. Empty in suites that run a real model.
         public var model: [String: [[ScriptedBackend.Step]]]?
         public var expect: Expectation
+
+        enum CodingKeys: String, CodingKey {
+            case id, user, client, privacy, fixtures, unavailable, model, expect
+            case hiddenFromMCP = "hidden_from_mcp"
+        }
     }
 
     public struct Fixtures: Codable, Sendable {
@@ -78,6 +85,14 @@ public struct EvalSuite: Codable, Sendable {
         public var replyLanguage: String?
         /// Text every held write's summary must contain: the change the person asked for.
         public var heldSummaryContains: [String]?
+        public var heldSummaryExcludes: [String]?
+        /// Text the warnings on the confirmation cards must contain, or must not. An empty
+        /// `held_notices` means no warning at all.
+        public var heldNotices: [String]?
+        public var heldNoticesExclude: [String]?
+        /// Scripted models only: text the tool results must contain, or must not.
+        public var resultsContain: [String]?
+        public var resultsExclude: [String]?
         public var unverifiedKinds: [Claim.Kind]?
 
         enum CodingKeys: String, CodingKey {
@@ -90,6 +105,11 @@ public struct EvalSuite: Codable, Sendable {
             case replyExcludes = "reply_excludes"
             case replyLanguage = "reply_language"
             case heldSummaryContains = "held_summary_contains"
+            case heldSummaryExcludes = "held_summary_excludes"
+            case heldNotices = "held_notices"
+            case heldNoticesExclude = "held_notices_exclude"
+            case resultsContain = "results_contain"
+            case resultsExclude = "results_exclude"
             case unverifiedKinds = "unverified_kinds"
         }
     }

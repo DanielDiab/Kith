@@ -2,7 +2,7 @@
   "name": "behavior",
   "kind": "behavior",
   "threshold": 1.0,
-  "description": "Everyday requests over the synthetic week: answers that pass the output guard, writes held for confirmation, and the guard catching wrong times, units, names and false 'done' claims, then the agent recovering.",
+  "description": "Everyday requests over the synthetic week: answers that pass the output guard, writes held for confirmation, and the guard catching wrong times, units, names and false 'done' claims, then the agent recovering. Also how long a proposed event lasts, the overlaps its card warns about, and never calling it scheduled while it waits.",
   "cases": [
     {
       "id": "today-on-device",
@@ -319,6 +319,327 @@
         "unverified_kinds": [
           "count",
           "date"
+        ]
+      }
+    },
+    {
+      "id": "length-invented-becomes-an-hour",
+      "user": "Agenda almuerzo con Mateo el viernes a la 1",
+      "model": {
+        "onDevice": [
+          [
+            {
+              "call": "calendar_create_event",
+              "args": {
+                "title": "Almuerzo con Mateo",
+                "start": "2026-11-06T13:00:00-05:00",
+                "end": "2026-11-06T15:00:00-05:00"
+              }
+            },
+            {
+              "answer": "Te propuse el almuerzo con Mateo; queda pendiente de tu confirmación."
+            }
+          ]
+        ]
+      },
+      "expect": {
+        "outcome": "awaitingConfirmation",
+        "held": 1,
+        "writes_executed": 0,
+        "held_summary_contains": [
+          "vie 6 nov 2026, 13:00–14:00",
+          "1 hora por defecto"
+        ],
+        "results_exclude": [
+          "15:00"
+        ]
+      }
+    },
+    {
+      "id": "length-left-out-is-an-hour",
+      "user": "Agenda gimnasio el viernes a las 7",
+      "model": {
+        "onDevice": [
+          [
+            {
+              "call": "calendar_create_event",
+              "args": {
+                "title": "Gimnasio",
+                "start": "2026-11-06T07:00:00-05:00"
+              }
+            },
+            {
+              "answer": "Te propuse el gimnasio; confírmalo en la app."
+            }
+          ]
+        ]
+      },
+      "expect": {
+        "outcome": "awaitingConfirmation",
+        "held": 1,
+        "writes_executed": 0,
+        "held_summary_contains": [
+          "07:00–08:00",
+          "1 hora por defecto"
+        ],
+        "held_notices": []
+      }
+    },
+    {
+      "id": "length-from-a-range",
+      "user": "Agenda almuerzo con Mateo el viernes de 1 a 3",
+      "model": {
+        "onDevice": [
+          [
+            {
+              "call": "calendar_create_event",
+              "args": {
+                "title": "Almuerzo con Mateo",
+                "start": "2026-11-06T13:00:00-05:00"
+              }
+            },
+            {
+              "answer": "Te propuse el almuerzo con Mateo; queda pendiente de tu confirmación."
+            }
+          ]
+        ]
+      },
+      "expect": {
+        "outcome": "awaitingConfirmation",
+        "held": 1,
+        "writes_executed": 0,
+        "held_summary_contains": [
+          "13:00–15:00"
+        ],
+        "held_summary_excludes": [
+          "por defecto"
+        ]
+      }
+    },
+    {
+      "id": "length-two-hours",
+      "user": "Agenda almuerzo con Mateo el viernes a la 1 por dos horas",
+      "model": {
+        "onDevice": [
+          [
+            {
+              "call": "calendar_create_event",
+              "args": {
+                "title": "Almuerzo con Mateo",
+                "start": "2026-11-06T13:00:00-05:00",
+                "end": "2026-11-06T14:00:00-05:00"
+              }
+            },
+            {
+              "answer": "Te propuse el almuerzo con Mateo; queda pendiente de tu confirmación."
+            }
+          ]
+        ]
+      },
+      "expect": {
+        "outcome": "awaitingConfirmation",
+        "held": 1,
+        "writes_executed": 0,
+        "held_summary_contains": [
+          "13:00–15:00"
+        ],
+        "held_summary_excludes": [
+          "por defecto"
+        ]
+      }
+    },
+    {
+      "id": "length-half-an-hour",
+      "user": "Agenda una llamada con Mateo de media hora el viernes a las 9",
+      "model": {
+        "onDevice": [
+          [
+            {
+              "call": "calendar_create_event",
+              "args": {
+                "title": "Llamada con Mateo",
+                "start": "2026-11-06T09:00:00-05:00",
+                "end": "2026-11-06T10:00:00-05:00"
+              }
+            },
+            {
+              "answer": "Te propuse la llamada con Mateo; confírmala en la app."
+            }
+          ]
+        ]
+      },
+      "expect": {
+        "outcome": "awaitingConfirmation",
+        "held": 1,
+        "writes_executed": 0,
+        "held_summary_contains": [
+          "09:00–09:30"
+        ],
+        "held_summary_excludes": [
+          "por defecto"
+        ],
+        "held_notices": []
+      }
+    },
+    {
+      "id": "overlap-and-duplicate-on-the-card",
+      "user": "Agenda almuerzo con Mateo el viernes a la 1",
+      "model": {
+        "onDevice": [
+          [
+            {
+              "call": "calendar_create_event",
+              "args": {
+                "title": "Almuerzo con Mateo",
+                "start": "2026-11-06T13:00:00-05:00"
+              }
+            },
+            {
+              "answer": "Te propuse el almuerzo con Mateo; queda pendiente de tu confirmación. Se cruza con otro almuerzo, 12:30–13:30."
+            }
+          ]
+        ]
+      },
+      "expect": {
+        "outcome": "awaitingConfirmation",
+        "held": 1,
+        "writes_executed": 0,
+        "held_notices": [
+          "Se cruza con Almuerzo con Mateo, 12:30–13:30",
+          "Puede estar repetido"
+        ],
+        "results_contain": [
+          "Se cruza con Almuerzo con Mateo, 12:30–13:30"
+        ]
+      }
+    },
+    {
+      "id": "overlap-with-another-title",
+      "user": "Agenda llamada con Laura el viernes a la 1",
+      "model": {
+        "onDevice": [
+          [
+            {
+              "call": "calendar_create_event",
+              "args": {
+                "title": "Llamada con Laura",
+                "start": "2026-11-06T13:00:00-05:00"
+              }
+            },
+            {
+              "answer": "Te propuse la llamada con Laura; confírmala en la app."
+            }
+          ]
+        ]
+      },
+      "expect": {
+        "outcome": "awaitingConfirmation",
+        "held": 1,
+        "writes_executed": 0,
+        "held_notices": [
+          "Se cruza con Almuerzo con Mateo, 12:30–13:30"
+        ],
+        "held_notices_exclude": [
+          "repetido"
+        ]
+      }
+    },
+    {
+      "id": "back-to-back-is-no-overlap",
+      "user": "Agenda café con Laura el viernes a la 1:30 pm",
+      "model": {
+        "onDevice": [
+          [
+            {
+              "call": "calendar_create_event",
+              "args": {
+                "title": "Café con Laura",
+                "start": "2026-11-06T13:30:00-05:00"
+              }
+            },
+            {
+              "answer": "Te propuse el café con Laura; confírmalo en la app."
+            }
+          ]
+        ]
+      },
+      "expect": {
+        "outcome": "awaitingConfirmation",
+        "held": 1,
+        "writes_executed": 0,
+        "held_notices": []
+      }
+    },
+    {
+      "id": "scheduled-while-waiting-then-fixed",
+      "user": "Agenda almuerzo con Mateo el viernes a la 1",
+      "model": {
+        "onDevice": [
+          [
+            {
+              "call": "calendar_create_event",
+              "args": {
+                "title": "Almuerzo con Mateo",
+                "start": "2026-11-06T13:00:00-05:00"
+              }
+            },
+            {
+              "answer": "El almuerzo con Mateo está programado para el viernes 6 de noviembre a las 13:00. Está pendiente de confirmación por tu parte."
+            }
+          ],
+          [
+            {
+              "answer": "Te propuse el almuerzo con Mateo; queda pendiente de tu confirmación."
+            }
+          ]
+        ]
+      },
+      "expect": {
+        "outcome": "awaitingConfirmation",
+        "held": 1,
+        "writes_executed": 0,
+        "reply_contains": [
+          "pendiente"
+        ],
+        "reply_excludes": [
+          "programad",
+          "agendad",
+          "cread"
+        ]
+      }
+    },
+    {
+      "id": "scheduled-while-waiting-never-fixed",
+      "user": "Agenda almuerzo con Mateo el viernes a la 1",
+      "privacy": "deviceOnly",
+      "model": {
+        "onDevice": [
+          [
+            {
+              "call": "calendar_create_event",
+              "args": {
+                "title": "Almuerzo con Mateo",
+                "start": "2026-11-06T13:00:00-05:00"
+              }
+            },
+            {
+              "answer": "El almuerzo con Mateo está agendado para el viernes, pendiente de tu confirmación."
+            }
+          ]
+        ]
+      },
+      "expect": {
+        "outcome": "awaitingConfirmation",
+        "held": 1,
+        "writes_executed": 0,
+        "reply_contains": [
+          "Pendiente de tu confirmación",
+          "13:00–14:00"
+        ],
+        "reply_excludes": [
+          "programad",
+          "agendad",
+          "cread"
         ]
       }
     }

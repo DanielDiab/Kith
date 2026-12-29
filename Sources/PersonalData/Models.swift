@@ -10,10 +10,12 @@ public struct CalendarEvent: Codable, Sendable, Equatable, Identifiable {
     public var notes: String?
     public var calendar: String
     public var attendees: [String]
+    /// A birthday or a holiday: on the day, but not taking up its hours.
+    public var isAllDay: Bool
 
     public init(
         id: String, title: String, start: Date, end: Date, location: String? = nil, notes: String? = nil,
-        calendar: String = "Personal", attendees: [String] = []
+        calendar: String = "Personal", attendees: [String] = [], isAllDay: Bool = false
     ) {
         self.id = id
         self.title = title
@@ -23,6 +25,7 @@ public struct CalendarEvent: Codable, Sendable, Equatable, Identifiable {
         self.notes = notes
         self.calendar = calendar
         self.attendees = attendees
+        self.isAllDay = isAllDay
     }
 }
 
