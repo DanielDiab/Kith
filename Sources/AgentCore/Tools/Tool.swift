@@ -99,9 +99,32 @@ public protocol ToolHandler: Sendable {
     /// arguments are already explicit; a write can check its arguments against it. Throws
     /// `ToolError` when the arguments don't name exactly one thing or contradict the message.
     func resolve(_ arguments: JSONValue, personSaid: String) async throws -> JSONValue
+    /// What the person should know before confirming a write, found in their own data (an event
+    /// it overlaps). It never blocks the write.
+    func notices(_ arguments: JSONValue) async -> [ProposalNotice]
+}
+
+/// A warning for the confirmation card, as a tool finds it. Titles come from data that other
+/// people can write (an invite), so the tool hands over the raw title and how to phrase the
+/// warning around it, and only the gate puts them together, after the data guard.
+public struct ProposalNotice: Sendable {
+    public var kind: WriteNotice.Kind
+    /// The read tool whose data this reveals. A client that can't use it isn't told.
+    public var source: String
+    public var untrustedTitle: String?
+    public var text: @Sendable (_ title: String) -> String
+
+    public init(_ kind: WriteNotice.Kind, source: String, untrustedTitle: String? = nil, text: @escaping @Sendable (String) -> String) {
+        self.kind = kind
+        self.source = source
+        self.untrustedTitle = untrustedTitle
+        self.text = text
+    }
 }
 
 extension ToolHandler {
+    public func notices(_ arguments: JSONValue) async -> [ProposalNotice] { [] }
+
     public func resolve(_ arguments: JSONValue, personSaid: String) async throws -> JSONValue { arguments }
 
     public func preview(_ arguments: JSONValue) async -> String {

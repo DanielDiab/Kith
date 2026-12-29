@@ -110,6 +110,29 @@ public struct OutputGuard: Sendable {
         return out
     }
 
+    /// Words that say an event exists, which can't be said while one waits for the person's OK:
+    /// "está programado para el viernes, pendiente de confirmación" was a real reply. Whatever
+    /// the grammar, even negated, so nothing has to be parsed. Titles are left out of it: an
+    /// event may be called "Mantenimiento programado".
+    static func createdWords(in reply: String, results: [JSONValue], heldTitles: [String]) -> [String] {
+        var titles = heldTitles
+        func collect(_ value: JSONValue) {
+            switch value {
+            case .array(let items): items.forEach(collect)
+            case .object(let fields):
+                for (key, v) in fields { if key == "title", let s = v.stringValue { titles.append(s) } else { collect(v) } }
+            default: break
+            }
+        }
+        results.forEach(collect)
+        var text = Text.fold(reply)
+        // A one-word title would switch the check off for that word.
+        for title in titles.map(Text.fold).filter({ $0.contains(" ") }).sorted(by: { $0.count > $1.count }) {
+            text = text.replacingOccurrences(of: title, with: " ")
+        }
+        return Text.matches(#"\b(?:(?:programad|agendad|cread)[oa]s?|scheduled|booked|created)\b"#, in: text).map(\.text)
+    }
+
     /// "Quedó agendado", "I've added it": inside a turn every write is still held, so any
     /// claim that one happened is false. Negated forms ("no se ha creado") are skipped.
     ///

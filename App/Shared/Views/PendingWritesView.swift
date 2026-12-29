@@ -66,6 +66,13 @@ struct PendingCard: View {
                     }
                 }
 
+                ForEach(write.notices, id: \.text) { notice in
+                    Label(notice.text, systemImage: notice.kind == .duplicate ? "doc.on.doc.fill" : "calendar.badge.exclamationmark")
+                        .font(.callout.weight(.medium))
+                        .foregroundStyle(Color.kithAmber)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
                 if write.proposedAfterFlaggedData {
                     Label(
                         "Proposed right after reading text that tried to instruct the assistant. Make sure it's what you asked for.",

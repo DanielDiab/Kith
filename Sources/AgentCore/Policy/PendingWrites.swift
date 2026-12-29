@@ -1,5 +1,23 @@
 import Foundation
 
+/// Something in the person's data they should see before confirming a write. Its text has
+/// already been through the data guard.
+public struct WriteNotice: Codable, Sendable, Equatable {
+    public enum Kind: String, Codable, Sendable {
+        /// Another event at the same time.
+        case overlap
+        /// Another event that day with the same title.
+        case duplicate
+        /// The data couldn't be read, so overlaps weren't checked.
+        case unchecked
+    }
+
+    public var kind: Kind
+    public var text: String
+    /// The read tool whose data it reveals.
+    public var source: String
+}
+
 /// A write the agent proposed and nobody has confirmed yet.
 public struct PendingWrite: Codable, Sendable, Equatable, Identifiable {
     public var id: String
@@ -13,6 +31,8 @@ public struct PendingWrite: Codable, Sendable, Equatable, Identifiable {
     /// The turn that proposed this write had read data containing planted instructions.
     /// The app shows a warning on the confirmation card.
     public var proposedAfterFlaggedData: Bool
+    /// Shown on the confirmation card. They inform; they never block.
+    public var notices: [WriteNotice] = []
 }
 
 public enum PendingWriteError: Error, Equatable, Sendable {
@@ -36,7 +56,8 @@ public actor PendingWriteStore {
     }
 
     public func hold(
-        tool: String, arguments: JSONValue, summary: String, client: Client, proposedAfterFlaggedData: Bool
+        tool: String, arguments: JSONValue, summary: String, client: Client, proposedAfterFlaggedData: Bool,
+        notices: [WriteNotice] = []
     ) -> PendingWrite {
         counter += 1
         let created = now()
@@ -48,7 +69,8 @@ public actor PendingWriteStore {
             client: client,
             createdAt: created,
             expiresAt: created.addingTimeInterval(ttl),
-            proposedAfterFlaggedData: proposedAfterFlaggedData
+            proposedAfterFlaggedData: proposedAfterFlaggedData,
+            notices: notices
         )
         pending[write.id] = write
         return write
@@ -63,6 +85,12 @@ public actor PendingWriteStore {
 
     public func reject(_ id: String) throws {
         guard pending.removeValue(forKey: id) != nil else { throw PendingWriteError.notFound }
+    }
+
+    /// Writes the person can still confirm.
+    public func waiting() -> [PendingWrite] {
+        let t = now()
+        return all().filter { $0.expiresAt > t }
     }
 
     public func all() -> [PendingWrite] {

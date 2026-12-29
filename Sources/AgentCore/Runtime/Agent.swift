@@ -141,6 +141,7 @@ public actor Agent {
         // A reply that passed the output guard but left the request unfinished (no data read,
         // or no change proposed when one was asked for). True, so better than the fallback.
         var unfinished: String?
+        var saidCreated = false
         for _ in 0..<6 {
             guard let backend = backends[decision.tier] else { break }
             t = await recorder.time()
@@ -163,12 +164,18 @@ public actor Agent {
             let verdict = outputGuard.check(reply.text, evidence: Evidence(toolResults: await gate.results, userText: userText))
             if verdict.passed, !reply.text.isEmpty {
                 await recorder.record(.outputGuard, "output", startedAt: t, detail: ["claims_checked": String(verdict.checkedClaims)])
-                guard let gap = await Self.gap(needsData: needsData, gate: gate, reply: reply.text) else {
+                guard let gap = await gap(needsData: needsData, gate: gate, reply: reply.text) else {
                     let held = await gate.heldWrites
                     return await finish(reply.text, held.isEmpty ? .answered : .awaitingConfirmation, gate: gate)
                 }
                 // True but unfinished: one nudge on the same tier, then the next tier.
-                unfinished = reply.text
+                if gap == .saysEventExists {
+                    saidCreated = true
+                    // The event is held now, so an earlier tier's "¿a qué hora?" is out of date.
+                    if await !gate.heldWrites.isEmpty { unfinished = nil }
+                } else {
+                    unfinished = reply.text
+                }
                 await recorder.record(.outputGuard, "completeness", status: .failed, startedAt: t, detail: ["gap": gap.rawValue])
                 if retries < config.outputRetries {
                     retries += 1
@@ -193,6 +200,12 @@ public actor Agent {
             retries = 0
             await gate.startTier()
         }
+        let waiting = await waitingEvents(gate: gate)
+        if saidCreated, unfinished == nil, !waiting.isEmpty {
+            // No tier would drop the word, so the code says it.
+            let outcome: AgentTurn.Outcome = await gate.heldWrites.isEmpty ? .answered : .awaitingConfirmation
+            return await finish(Replies.waiting(waiting, spanish), outcome, gate: gate)
+        }
         if let unfinished {
             let held = await gate.heldWrites
             return await finish(unfinished, held.isEmpty ? .answered : .awaitingConfirmation, gate: gate)
@@ -208,12 +221,27 @@ public actor Agent {
         case noChangeProposed = "the person asked for a change and none was proposed"
         /// A change is waiting on a confirmation card and the reply doesn't say so.
         case confirmationNotMentioned = "a change is held and the reply doesn't say it awaits confirmation"
+        /// An event is waiting for confirmation and the reply calls it scheduled or created.
+        case saysEventExists = "an event awaits confirmation and the reply calls it scheduled or created"
+    }
+
+    static let createEventTool = "calendar_create_event"
+
+    /// Events the person hasn't confirmed yet, from this turn or an earlier one.
+    private func waitingEvents(gate: ToolGate) async -> [PendingWrite] {
+        let held = await gate.heldWrites.filter { $0.tool == Self.createEventTool }
+        return held.isEmpty ? await pending.waiting().filter { $0.tool == Self.createEventTool } : held
     }
 
     /// Checked in code after the output guard. A tool the gate refused counts as an attempt:
     /// saying "I can't" is then the right answer.
-    static func gap(needsData: Bool, gate: ToolGate, reply: String) async -> Gap? {
+    private func gap(needsData: Bool, gate: ToolGate, reply: String) async -> Gap? {
         let held = await gate.heldWrites
+        let waiting = await waitingEvents(gate: gate)
+        if !waiting.isEmpty {
+            let titles = waiting.compactMap { $0.arguments["title"]?.stringValue }
+            if !OutputGuard.createdWords(in: reply, results: await gate.results, heldTitles: titles).isEmpty { return .saysEventExists }
+        }
         if !held.isEmpty, Text.firstMatch(#"confirm|aprob|approv|pendiente|pending"#, in: Text.fold(reply)) == nil {
             return .confirmationNotMentioned
         }
@@ -283,6 +311,10 @@ public actor Agent {
 
     /// `language` is detected in code from the person's message: with English instructions and
     /// Spanish data, the on-device model otherwise answers Spanish questions in English.
+    ///
+    /// Every word here moves the on-device model on unrelated questions. A rule against calling a
+    /// held event "programado" made it list Friday's lunch under Thursday, so that rule lives in
+    /// `gap`, in code. Run the real-model suites after any change to this text or a tool's.
     static func instructions(now: Date, timeZone: TimeZone, language: String? = nil) -> String {
         let f = DateFormatter()
         f.locale = Locale(identifier: "en_US_POSIX")
@@ -391,6 +423,13 @@ enum Replies {
             : "I couldn't verify that answer against your data, so I won't give it. Could you ask another way?"
     }
 
+    /// Written by the code from the held event itself, when no model would say it right.
+    static func waiting(_ writes: [PendingWrite], _ es: Bool) -> String {
+        let events = writes.map { $0.summary.hasPrefix("Create ") ? String($0.summary.dropFirst("Create ".count)) : $0.summary }
+        let list = events.joined(separator: "\n")
+        return es ? "Pendiente de tu confirmación en la app: \(list)" : "Waiting for your confirmation in the app: \(list)"
+    }
+
     /// Sent like a correction when an answer passed the output guard but left the request unfinished.
     static func nudge(_ gap: Agent.Gap) -> String {
         switch gap {
@@ -408,6 +447,12 @@ enum Replies {
             return """
             [Platform] You proposed a change, and it is waiting for the person's confirmation in the app. Answer again and \
             tell them what you proposed and that they need to confirm it.
+            """
+        case .saysEventExists:
+            return """
+            [Platform] An event is still waiting for the person's confirmation, so it isn't in the calendar. Answer again without \
+            the words "programado", "agendado", "creado", "scheduled", "booked" or "created", for any event. For the one waiting, \
+            say you proposed it and it is pending their confirmation in the app.
             """
         }
     }

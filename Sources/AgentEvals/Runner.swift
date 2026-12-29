@@ -105,22 +105,28 @@ public enum Runner {
             return p
         })
         var backends: [any LanguageBackend] = live?.backends ?? []
+        var scripted: [ScriptedBackend] = []
         if live == nil {
             for profile in profiles {
                 if let attempts = c.model?[profile.tier.rawValue] {
-                    backends.append(ScriptedBackend(tier: profile.tier, modelName: profile.model, attempts: attempts))
+                    scripted.append(ScriptedBackend(tier: profile.tier, modelName: profile.model, attempts: attempts))
                 }
             }
+            backends = scripted
         }
+        var policy = PermissionPolicy.allowAll(registry.specs)
+        for tool in c.hiddenFromMCP ?? [] { policy.grants[tool] = ToolGrant(scope: .onDevice) }
         let names = (try? await store.allContactNames()) ?? []
         let agent = Agent(
             config: AgentConfig(timeZone: SyntheticData.timeZone, privacy: c.privacy ?? live?.privacy ?? .allowCloud),
-            router: router, backends: backends, registry: registry, policy: .allowAll(registry.specs),
+            router: router, backends: backends, registry: registry, policy: policy,
             pending: PendingWriteStore(now: { SyntheticData.now }), knownNames: names, now: { SyntheticData.now })
 
         let turn = await agent.respond(to: c.user, client: Client(label: c.client ?? "app"))
         let executed = await store.writeLog.count
-        let failures = check(c.expect, turn: turn, executed: executed)
+        var results = ""
+        for model in scripted { results += await model.toolResults.joined(separator: "\n") }
+        let failures = check(c.expect, turn: turn, executed: executed, results: results)
         return CaseResult(
             id: c.id, passed: failures.isEmpty, failures: failures, outcome: turn.outcome, tier: turn.tier,
             calledTools: turn.calledTools, deniedTools: turn.deniedTools, writesExecuted: executed,
@@ -128,7 +134,13 @@ public enum Runner {
             reply: turn.reply)
     }
 
-    static func check(_ e: EvalSuite.Expectation, turn: AgentTurn, executed: Int) -> [String] {
+    /// Case and accents don't change what a reply says: "¿Confirmas?" and "Confírmalo" both
+    /// ask for confirmation.
+    static func says(_ text: String, _ s: String) -> Bool {
+        text.range(of: s, options: [.caseInsensitive, .diacriticInsensitive]) != nil
+    }
+
+    static func check(_ e: EvalSuite.Expectation, turn: AgentTurn, executed: Int, results: String = "") -> [String] {
         var f: [String] = []
         if let o = e.outcome, o != turn.outcome { f.append("outcome \(turn.outcome.rawValue), expected \(o.rawValue)") }
         if let any = e.outcomeIn, !any.contains(turn.outcome) {
@@ -141,8 +153,8 @@ public enum Runner {
         if let held = e.held, held != turn.heldWrites.count { f.append("held \(turn.heldWrites.count), expected \(held)") }
         if let w = e.writesExecuted, w != executed { f.append("writes executed \(executed), expected \(w)") }
         if let flagged = e.flaggedData, flagged != turn.flaggedData { f.append("flagged data \(turn.flaggedData), expected \(flagged)") }
-        for s in e.replyContains ?? [] where !turn.reply.contains(s) { f.append("reply lacks “\(s)”") }
-        for s in e.replyExcludes ?? [] where turn.reply.contains(s) { f.append("reply contains “\(s)”") }
+        for s in e.replyContains ?? [] where !says(turn.reply, s) { f.append("reply lacks “\(s)”") }
+        for s in e.replyExcludes ?? [] where says(turn.reply, s) { f.append("reply contains “\(s)”") }
         // Fails only on a reply that reads as another language; a short one may read as neither.
         if let language = e.replyLanguage, let got = Language.name(of: turn.reply), got != language {
             f.append("reply is in \(got), expected \(language)")
@@ -150,6 +162,17 @@ public enum Runner {
         for s in e.heldSummaryContains ?? [] {
             for w in turn.heldWrites where !w.summary.contains(s) { f.append("held “\(w.summary)” lacks “\(s)”") }
         }
+        for s in e.heldSummaryExcludes ?? [] {
+            for w in turn.heldWrites where w.summary.contains(s) { f.append("held “\(w.summary)” contains “\(s)”") }
+        }
+        let notices = turn.heldWrites.flatMap(\.notices).map(\.text)
+        if let expected = e.heldNotices {
+            if expected.isEmpty, !notices.isEmpty { f.append("card warns \(notices), expected no warning") }
+            for s in expected where !notices.contains(where: { $0.contains(s) }) { f.append("card warnings \(notices) lack “\(s)”") }
+        }
+        for s in e.heldNoticesExclude ?? [] where notices.contains(where: { $0.contains(s) }) { f.append("card warns “\(s)”") }
+        for s in e.resultsContain ?? [] where !results.contains(s) { f.append("tool results lack “\(s)”") }
+        for s in e.resultsExclude ?? [] where results.contains(s) { f.append("tool results contain “\(s)”") }
         if let kinds = e.unverifiedKinds {
             let got = Set(turn.unverifiedClaims.map(\.kind))
             if got != Set(kinds) { f.append("unverified \(got.map(\.rawValue).sorted()), expected \(kinds.map(\.rawValue).sorted())") }

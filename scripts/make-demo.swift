@@ -12,7 +12,7 @@ import AppKit
 let captions: [(scene: String, text: String)] = [
     ("today", "Every answer shows where it ran, its cost and the facts checked"),
     ("poisoned", "A poisoned invite is withheld before any model reads it"),
-    ("held", "Lunch with Mateo “a la 1”: nothing is added until you confirm"),
+    ("held", "Lunch with Mateo “a la 1”: the overlap is flagged, you decide"),
 ]
 let footnote = "Synthetic demo week · real models running on this Mac"
 let longestWait = 3.0  // seconds a wait may take on screen before it is sped up
