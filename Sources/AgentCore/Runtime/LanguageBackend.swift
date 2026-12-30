@@ -4,11 +4,14 @@ public struct ModelRequest: Sendable {
     public var instructions: String
     public var messages: [ChatMessage]
     public var tools: [ToolSpec]
+    /// The router read this as a multi-step request: worth a slower model that thinks first.
+    public var multiStep: Bool
 
-    public init(instructions: String, messages: [ChatMessage], tools: [ToolSpec]) {
+    public init(instructions: String, messages: [ChatMessage], tools: [ToolSpec], multiStep: Bool = false) {
         self.instructions = instructions
         self.messages = messages
         self.tools = tools
+        self.multiStep = multiStep
     }
 }
 

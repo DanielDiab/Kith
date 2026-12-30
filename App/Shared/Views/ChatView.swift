@@ -18,7 +18,7 @@ struct ChatView: View {
                         MessageRow(item: item).id(item.id)
                     }
                     if model.busy {
-                        ThinkingRow().id("thinking")
+                        ThinkingRow(text: model.progress).id("thinking")
                     }
                 }
                 .padding(.horizontal, 24)
@@ -362,6 +362,7 @@ struct MessageRow: View {
 }
 
 struct ThinkingRow: View {
+    let text: String
     @State private var phase = false
 
     var body: some View {
@@ -369,7 +370,9 @@ struct ThinkingRow: View {
             KithMark(size: 28)
                 .scaleEffect(phase ? 1 : 0.92)
                 .opacity(phase ? 1 : 0.7)
-            Text("Thinking…")
+            Text(text)
+                .contentTransition(.opacity)
+                .animation(.snappy, value: text)
                 .font(.callout.weight(.medium))
                 .foregroundStyle(Color.kithMuted)
         }
@@ -457,9 +460,11 @@ struct TurnStatus: Equatable {
         case .failedSafe:
             out.append(TurnStatus(symbol: "xmark.shield.fill", text: "Couldn't verify, so no answer", color: .kithCoral))
         case .answered, .awaitingConfirmation:
-            let checked = turn.trace.spans.last(where: { $0.kind == .outputGuard && $0.status == .ok })?
-                .detail["claims_checked"].flatMap(Int.init) ?? 0
-            if checked > 0 {
+            let review = turn.trace.spans.last(where: { $0.kind == .outputGuard && $0.status == .ok })
+            let checked = review?.detail["claims_checked"].flatMap(Int.init) ?? 0
+            if review?.name == Agent.writtenByCode {
+                out.append(TurnStatus(symbol: "checkmark.shield.fill", text: "Written from the event, not by a model", color: .kithLeaf))
+            } else if checked > 0 {
                 out.append(TurnStatus(symbol: "checkmark.shield.fill",
                                       text: "Checked \(checked) \(checked == 1 ? "fact" : "facts") against your data", color: .kithLeaf))
             } else {

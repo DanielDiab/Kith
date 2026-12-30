@@ -15,13 +15,18 @@ public struct ChatCompletionsBackend: LanguageBackend {
     public let baseURL: URL
     public let apiKey: String?
     public let contextTokens: Int
+    /// Sent as `reasoning_effort`, except for multi-step requests. "none" turns Qwen's thinking
+    /// off (Ollama ignores `think: false` on `/v1`); nil leaves the server's default. Without
+    /// thinking, "organiza mi semana" got "no hay conflictos" over a real one in 3 of 10 runs.
+    public let reasoningEffort: String?
     let client: any HTTPClient
     let maxRounds: Int
     let timeout: TimeInterval
 
     public init(
         model: String = "qwen3:8b", baseURL: URL = URL(string: "http://localhost:11434/v1")!, apiKey: String? = nil,
-        tier: Tier = .localOpen, contextTokens: Int = 32_768, client: any HTTPClient = URLSessionHTTPClient(),
+        tier: Tier = .localOpen, contextTokens: Int = 32_768, reasoningEffort: String? = "none",
+        client: any HTTPClient = URLSessionHTTPClient(),
         maxRounds: Int = 6, timeout: TimeInterval = 120
     ) {
         self.modelName = model
@@ -29,6 +34,7 @@ public struct ChatCompletionsBackend: LanguageBackend {
         self.apiKey = apiKey
         self.tier = tier
         self.contextTokens = contextTokens
+        self.reasoningEffort = reasoningEffort
         self.client = client
         self.maxRounds = maxRounds
         self.timeout = timeout
@@ -37,9 +43,24 @@ public struct ChatCompletionsBackend: LanguageBackend {
     /// Whether the server answers right now. Ollama not running means the tier is unavailable.
     public func profile() async -> TierProfile {
         let up = await HTTP.get(baseURL.appendingPathComponent("models"), client: client, timeout: 2)
+        let context = up ? await ollamaContext() ?? contextTokens : contextTokens
         return TierProfile(
-            tier: tier, model: modelName, contextTokens: contextTokens, available: up,
+            tier: tier, model: modelName, contextTokens: context, available: up,
             unavailableReason: up ? nil : "nothing answering at \(baseURL.absoluteString)")
+    }
+
+    /// Ollama's own API, next to the `/v1` one. nil when the endpoint isn't shaped like Ollama's.
+    var nativeAPI: URL? {
+        baseURL.lastPathComponent == "v1" ? baseURL.deletingLastPathComponent().appendingPathComponent("api") : nil
+    }
+
+    /// The context Ollama really gives this model. `/v1` can't ask for another, and drops the
+    /// oldest messages without saying so when they don't fit, so the router has to know. Until
+    /// the model is loaded it's Ollama's smallest default. nil when the server isn't Ollama.
+    private func ollamaContext() async -> Int? {
+        guard let url = nativeAPI?.appendingPathComponent("ps"),
+              let loaded = await HTTP.getJSON(url, client: client, timeout: 2)?["models"]?.arrayValue else { return nil }
+        return loaded.first { $0["name"]?.stringValue == modelName }?["context_length"]?.intValue ?? 4_096
     }
 
     public func respond(to request: ModelRequest, tools: ToolGate) async throws -> ModelReply {
@@ -57,6 +78,7 @@ public struct ChatCompletionsBackend: LanguageBackend {
         for _ in 0..<maxRounds {
             var body: [String: JSONValue] = ["model": .string(modelName), "messages": .array(messages), "stream": false]
             if !toolList.isEmpty { body["tools"] = .array(toolList) }
+            if let reasoningEffort, !request.multiStep { body["reasoning_effort"] = .string(reasoningEffort) }
             let response = try await HTTP.post(
                 baseURL.appendingPathComponent("chat/completions"), json: .object(body), headers: headers, client: client,
                 timeout: timeout)
@@ -76,6 +98,7 @@ public struct ChatCompletionsBackend: LanguageBackend {
                 let result = await tools.execute(ToolCall(id: id, name: name, arguments: args))
                 messages.append(["role": "tool", "tool_call_id": .string(id), "content": .string(result.jsonString())])
             }
+            if await tools.settledWrite != nil { return ModelReply(text: "", usage: usage) }
         }
         throw BackendError.failed("no answer after \(maxRounds) tool rounds")
     }

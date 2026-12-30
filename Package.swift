@@ -44,6 +44,8 @@ let package = Package(
         .target(name: "AppleData", dependencies: ["AgentCore", "PersonalData"]),
         .executableTarget(name: "agent-evals", dependencies: ["AgentEvals"]),
         .executableTarget(name: "kith-mcp", dependencies: ["KithMCP"]),
+        // Times a turn with the real models. Prints a note and exits where there are none.
+        .executableTarget(name: "kith-bench", dependencies: ["AgentCore", "AppleData", "ModelBackends", "PersonalData"]),
         .testTarget(name: "AgentCoreTests", dependencies: ["AgentCore"]),
         .testTarget(name: "PersonalDataTests", dependencies: ["AgentCore", "PersonalData"]),
         .testTarget(name: "AgentEvalsTests", dependencies: ["AgentCore", "PersonalData", "AgentEvals"]),

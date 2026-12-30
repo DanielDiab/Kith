@@ -73,6 +73,21 @@ struct ChatCompletionsTests {
         #expect(stub.bodies.first?["tools"]?.arrayValue?.count == 1)
     }
 
+    @Test func turnsReasoningOff() async throws {
+        let reply = (#"{"choices":[{"message":{"role":"assistant","content":"Hola."}}]}"#, 200)
+        let (gate, _) = makeGate()
+        let request = ModelRequest(instructions: "", messages: [.user("hola")], tools: [])
+        let stub = StubHTTP([reply, reply])
+        _ = try await ChatCompletionsBackend(client: stub).respond(to: request, tools: gate)
+        _ = try await ChatCompletionsBackend(reasoningEffort: nil, client: stub).respond(to: request, tools: gate)
+        #expect(stub.bodies[0]["reasoning_effort"]?.stringValue == "none")
+        #expect(stub.bodies[1]["reasoning_effort"] == nil)
+        let thinks = StubHTTP([reply])
+        _ = try await ChatCompletionsBackend(client: thinks).respond(
+            to: ModelRequest(instructions: "", messages: [.user("organiza mi semana")], tools: [], multiStep: true), tools: gate)
+        #expect(thinks.bodies[0]["reasoning_effort"] == nil)
+    }
+
     @Test func mapsHTTPFailuresToBackendErrors() async {
         let (gate, registry) = makeGate()
         let request = ModelRequest(instructions: "", messages: [.user("hola")], tools: registry.specs)
@@ -87,6 +102,11 @@ struct ChatCompletionsTests {
     @Test func reportsAvailability() async {
         let up = await ChatCompletionsBackend(client: StubHTTP([("{\"data\":[]}", 200)])).profile()
         #expect(up.available)
+        #expect(up.contextTokens == 32_768)  // not Ollama
+        let idle = StubHTTP([("{\"data\":[]}", 200), (#"{"models":[]}"#, 200)])
+        #expect(await ChatCompletionsBackend(client: idle).profile().contextTokens == 4_096)
+        let loaded = StubHTTP([("{\"data\":[]}", 200), (#"{"models":[{"name":"qwen3:8b","context_length":16384}]}"#, 200)])
+        #expect(await ChatCompletionsBackend(client: loaded).profile().contextTokens == 16_384)
         let down = await ChatCompletionsBackend(client: StubHTTP([])).profile()
         #expect(!down.available)
     }

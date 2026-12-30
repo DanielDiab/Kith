@@ -161,8 +161,10 @@ actor KithRuntime {
 
     // MARK: Turns
 
-    func respond(to text: String, client: Client, history: [ChatMessage]) async -> AgentTurn {
-        let turn = await currentAgent().respond(to: text, client: client, history: history)
+    func respond(
+        to text: String, client: Client, history: [ChatMessage], onStep: @escaping @Sendable (TurnStep) -> Void = { _ in }
+    ) async -> AgentTurn {
+        let turn = await currentAgent().respond(to: text, client: client, history: history, onStep: onStep)
         await traces.append(turn.trace)
         return turn
     }

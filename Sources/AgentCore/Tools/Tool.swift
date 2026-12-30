@@ -102,6 +102,9 @@ public protocol ToolHandler: Sendable {
     /// What the person should know before confirming a write, found in their own data (an event
     /// it overlaps). It never blocks the write.
     func notices(_ arguments: JSONValue) async -> [ProposalNotice]
+    /// Whether this write, as resolved, is everything the person's message asked for. Then the
+    /// code can announce it and no model has to. When in doubt, false.
+    func isWholeRequest(_ arguments: JSONValue, personSaid: String) -> Bool
 }
 
 /// A warning for the confirmation card, as a tool finds it. Titles come from data that other
@@ -124,6 +127,8 @@ public struct ProposalNotice: Sendable {
 
 extension ToolHandler {
     public func notices(_ arguments: JSONValue) async -> [ProposalNotice] { [] }
+
+    public func isWholeRequest(_ arguments: JSONValue, personSaid: String) -> Bool { false }
 
     public func resolve(_ arguments: JSONValue, personSaid: String) async throws -> JSONValue { arguments }
 
