@@ -24,6 +24,8 @@ final class AppModel {
     var specs: [ToolSpec] = []
     var mcpActivity: [Trace] = []
     var busy = false
+    /// What the agent is doing, in the language of the message being answered.
+    var progress = ""
     /// Opens every answer's details as it appears (set by the screenshot capture in debug builds).
     var expandTraces = false
     var lastError: String?
@@ -71,7 +73,13 @@ final class AppModel {
         let history = items.suffix(6).map { $0.fromPerson ? ChatMessage.user($0.text) : ChatMessage.assistant($0.text) }
         items.append(ChatItem(fromPerson: true, text: trimmed))
         busy = true
-        let turn = await runtime.respond(to: trimmed, client: .app, history: Array(history))
+        let spanish = Language.name(of: trimmed) == "Spanish"
+        progress = spanish ? "Pensando…" : "Thinking…"
+        let (steps, continuation) = AsyncStream<TurnStep>.makeStream()
+        let watcher = Task { for await step in steps { progress = step.label(spanish: spanish) } }
+        let turn = await runtime.respond(to: trimmed, client: .app, history: Array(history)) { continuation.yield($0) }
+        continuation.finish()
+        await watcher.value
         items.append(ChatItem(fromPerson: false, text: turn.reply, turn: turn))
         busy = false
         await refresh()
@@ -112,6 +120,25 @@ final class AppModel {
     }
 
     func profile(_ tier: Tier) -> TierProfile? { profiles.first { $0.tier == tier } }
+}
+
+extension TurnStep {
+    func label(spanish es: Bool) -> String {
+        switch self {
+        case .thinking(.onDevice): return es ? "Pensando en este dispositivo…" : "Thinking on this device…"
+        case .thinking(.localOpen): return es ? "Pensando con el modelo de tu Mac…" : "Thinking with the model on your Mac…"
+        case .thinking(.claude): return es ? "Pensando con Claude…" : "Thinking with Claude…"
+        case .tool("calendar_list_events"): return es ? "Leyendo tu calendario…" : "Reading your calendar…"
+        case .tool("reminders_list"): return es ? "Leyendo tus recordatorios…" : "Reading your reminders…"
+        case .tool("contacts_search"): return es ? "Buscando en tus contactos…" : "Searching your contacts…"
+        case .tool("calendar_create_event"): return es ? "Preparando el evento y revisando choques…" : "Preparing the event and checking for overlaps…"
+        case .tool("reminders_complete"): return es ? "Preparando el cambio…" : "Preparing the change…"
+        case .tool: return es ? "Consultando tus datos…" : "Looking at your data…"
+        case .answering: return es ? "Preparando la respuesta…" : "Preparing the answer…"
+        case .reviewing: return es ? "Revisando la respuesta…" : "Checking the answer…"
+        case .correcting: return es ? "Corrigiendo la respuesta…" : "Correcting the answer…"
+        }
+    }
 }
 
 extension Tier {

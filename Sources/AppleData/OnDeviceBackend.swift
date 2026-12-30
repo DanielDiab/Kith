@@ -57,6 +57,8 @@
             do {
                 let response = try await session.respond(to: prompt, options: options)
                 return ModelReply(text: response.content, usage: Self.usage(response, input: request.instructions + prompt))
+            } catch let error as LanguageModelSession.ToolCallError where error.underlyingError is TurnSettled {
+                return ModelReply(text: "", usage: .estimate(input: request.instructions + prompt, output: ""))
             } catch let error as LanguageModelSession.GenerationError {
                 if case .exceededContextWindowSize = error { throw BackendError.contextExceeded }
                 throw BackendError.failed("\(error)")
@@ -116,7 +118,12 @@
         func call(arguments: GeneratedContent) async throws -> String {
             let parsed = (try? JSONValue.parse(arguments.jsonString)) ?? [:]
             let result = await gate.execute(ToolCall(id: UUID().uuidString, name: name, arguments: parsed))
+            // The session's loop has no other way to stop before the model writes an answer.
+            if await gate.settledWrite != nil { throw TurnSettled() }
             return result.jsonString()
         }
     }
+
+    /// The held write is all the person asked for: see `ToolGate.settledWrite`.
+    struct TurnSettled: Error {}
 #endif

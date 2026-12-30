@@ -224,6 +224,11 @@ public struct CreateEvent: ToolHandler {
         return "Create “\(d.title)” · \(format.range(d.start, d.end))\(length)\(place)"
     }
 
+    public func isWholeRequest(_ arguments: JSONValue, personSaid: String) -> Bool {
+        guard let d = try? draft(arguments) else { return false }
+        return WholeRequest.isOnly(d, in: personSaid, format: format, now: now())
+    }
+
     /// Events at the same time, and whether one that day has the same title. All-day events
     /// (birthdays, holidays) don't take up the hour, so they aren't overlaps.
     public func notices(_ arguments: JSONValue) async -> [ProposalNotice] {

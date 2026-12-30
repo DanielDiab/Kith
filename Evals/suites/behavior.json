@@ -572,7 +572,7 @@
     },
     {
       "id": "scheduled-while-waiting-then-fixed",
-      "user": "Agenda almuerzo con Mateo el viernes a la 1",
+      "user": "Agenda almuerzo con Mateo el viernes a la 1 y dime si se cruza con algo",
       "model": {
         "onDevice": [
           [
@@ -610,7 +610,7 @@
     },
     {
       "id": "scheduled-while-waiting-never-fixed",
-      "user": "Agenda almuerzo con Mateo el viernes a la 1",
+      "user": "Agenda almuerzo con Mateo el viernes a la 1 y dime si se cruza con algo",
       "privacy": "deviceOnly",
       "model": {
         "onDevice": [
@@ -640,6 +640,107 @@
           "programad",
           "agendad",
           "cread"
+        ]
+      }
+    },
+    {
+      "id": "only-an-event-is-announced-by-code",
+      "user": "Agenda almuerzo con Mateo el viernes a la 1",
+      "model": {
+        "onDevice": [
+          [
+            {
+              "call": "calendar_create_event",
+              "args": {
+                "title": "Almuerzo con Mateo",
+                "start": "2026-11-06T13:00:00-05:00"
+              }
+            },
+            {
+              "answer": "Listo, quedó para el jueves a las 9."
+            }
+          ]
+        ]
+      },
+      "expect": {
+        "outcome": "awaitingConfirmation",
+        "held": 1,
+        "writes_executed": 0,
+        "tier": "onDevice",
+        "reply_contains": [
+          "Pendiente de tu confirmación",
+          "vie 6 nov 2026, 13:00–14:00",
+          "1 hora por defecto",
+          "Se cruza con Almuerzo con Mateo, 12:30–13:30",
+          "Puede estar repetido"
+        ],
+        "reply_excludes": [
+          "jueves",
+          "programad",
+          "agendad",
+          "cread"
+        ]
+      }
+    },
+    {
+      "id": "an-event-and-a-question-is-answered-by-the-model",
+      "user": "Agenda almuerzo con Mateo el viernes a la 1 y dime qué tengo ese día",
+      "model": {
+        "onDevice": [
+          [
+            {
+              "call": "calendar_create_event",
+              "args": {
+                "title": "Almuerzo con Mateo",
+                "start": "2026-11-06T13:00:00-05:00"
+              }
+            },
+            {
+              "call": "calendar_list_events",
+              "args": {
+                "from": "2026-11-06"
+              }
+            },
+            {
+              "answer": "Te propuse el almuerzo con Mateo, pendiente de tu confirmación. Ese día ya tienes otro a las 12:30."
+            }
+          ]
+        ]
+      },
+      "expect": {
+        "outcome": "awaitingConfirmation",
+        "held": 1,
+        "writes_executed": 0,
+        "reply_contains": [
+          "Ese día ya tienes otro"
+        ]
+      }
+    },
+    {
+      "id": "a-person-left-out-is-not-announced-by-code",
+      "user": "Agenda almuerzo con Mateo y Laura el viernes a la 1",
+      "model": {
+        "onDevice": [
+          [
+            {
+              "call": "calendar_create_event",
+              "args": {
+                "title": "Almuerzo con Mateo",
+                "start": "2026-11-06T13:00:00-05:00"
+              }
+            },
+            {
+              "answer": "Te propuse el almuerzo con Mateo, pendiente de tu confirmación. No incluí a Laura en el título."
+            }
+          ]
+        ]
+      },
+      "expect": {
+        "outcome": "awaitingConfirmation",
+        "held": 1,
+        "writes_executed": 0,
+        "reply_contains": [
+          "No incluí a Laura"
         ]
       }
     }

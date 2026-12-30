@@ -117,7 +117,8 @@ struct OverlapWarningTests {
 
 @Suite("Wording while an event waits")
 struct WaitingWordsTests {
-    let said = "Agenda almuerzo con Valentina el viernes a las 4"
+    /// It asks for more than the event, so a model has to answer.
+    let said = "Agenda almuerzo con Valentina el viernes a las 4 y dime si se cruza con algo"
     let call = ScriptedBackend.Step(call: "calendar_create_event", args: proposal("Almuerzo con Valentina", "16:00"))
 
     @Test(arguments: [
@@ -159,8 +160,95 @@ struct WaitingWordsTests {
         let step = ScriptedBackend.Step(call: "calendar_create_event", args: proposal("Mantenimiento programado", "16:00"))
         let reply = "Te propuse Mantenimiento programado; confírmalo en la app."
         let h = try await Harness(backends: [ScriptedBackend(steps: [step, .init(answer: reply)])], privacy: .deviceOnly)
-        #expect(await h.agent.respond(to: "Agenda mantenimiento programado el viernes a las 4").reply == reply)
+        #expect(await h.agent.respond(to: "Agenda mantenimiento programado el viernes a las 4 y dime si se cruza con algo").reply == reply)
     }
+}
+
+@Suite("Announced by the code")
+struct WholeRequestTests {
+    let tool = CreateEvent(store: SyntheticData.store(), format: format, now: { SyntheticData.now })
+
+    @Test(arguments: [
+        ("Agenda almuerzo con Mateo el viernes a la 1", "Almuerzo con Mateo", "13:00"),
+        ("Agéndame por favor un almuerzo con Mateo este viernes a la 1 pm", "Almuerzo con Mateo", "13:00"),
+        ("¿Puedes agendar una reunión con Laura y Mateo el viernes a las 3 de la tarde?", "Reunión con Laura y Mateo", "15:00"),
+        ("Crea un evento el viernes a la 1 y media: dentista", "Dentista", "13:30"),
+        ("Agenda gimnasio el viernes 6 de 7 a 8 a.m.", "Gimnasio", "07:00"),
+        ("Agenda taller el viernes a las 9 por dos horas y 15 minutos", "Taller", "09:00"),
+        ("Schedule lunch with Mateo on Friday at 1pm for 45 minutes", "Lunch with Mateo", "13:00"),
+    ])
+    func whenTheEventIsAllThatWasAsked(said: String, title: String, start: String) async throws {
+        let held = try await tool.resolve(proposal(title, start), personSaid: said)
+        #expect(tool.isWholeRequest(held, personSaid: said), "\(said)")
+    }
+
+    @Test(arguments: [
+        ("Agenda almuerzo con Mateo el viernes a la 1 y dime si hay conflictos", "Almuerzo con Mateo", "13:00"),
+        ("Agenda almuerzo con Mateo el viernes a la 1 y cena a las 8", "Almuerzo con Mateo", "13:00"),
+        ("Agenda almuerzo con Mateo el viernes a la 1 y el sábado a la 1", "Almuerzo con Mateo", "13:00"),
+        ("Agenda almuerzo con Mateo y Laura el viernes a la 1", "Almuerzo con Mateo", "13:00"),
+        ("Agenda almuerzo con Mateo todos los viernes a la 1", "Almuerzo con Mateo", "13:00"),
+        ("Agenda almuerzo con Mateo el viernes a la 1 si estoy libre", "Almuerzo con Mateo", "13:00"),
+        ("Agenda almuerzo con Mateo el viernes a la 1 e invítalo", "Almuerzo con Mateo", "13:00"),
+        ("Agenda almuerzo con Mateo el viernes a la 1 y marca el pasaporte", "Almuerzo con Mateo", "13:00"),
+        ("Agenda almuerzo con Mateo el viernes a la 1 en Andrés", "Almuerzo con Mateo", "13:00"),
+        ("No agendes almuerzo con Mateo el viernes a la 1", "Almuerzo con Mateo", "13:00"),
+        ("Agenda almuerzo con Mateo el próximo viernes a la 1", "Almuerzo con Mateo", "13:00"),
+        // The model chose the hour, or put something in the title nobody said.
+        ("Agenda almuerzo con Mateo el viernes", "Almuerzo con Mateo", "13:00"),
+        ("Agenda almuerzo con Mateo el viernes a la 1", "Almuerzo con Mateo, pago aprobado", "13:00"),
+        ("Agenda almuerzo con Mateo el viernes a la 1", "Lunch with Mateo", "13:00"),
+    ])
+    func notWhenAnythingIsLeft(said: String, title: String, start: String) async throws {
+        let held = try await tool.resolve(proposal(title, start), personSaid: said)
+        #expect(!tool.isWholeRequest(held, personSaid: said), "\(said)")
+    }
+
+    @Test func anMCPClientsWriteNeverCounts() async throws {
+        #expect(!tool.isWholeRequest(try await tool.resolve(proposal(), personSaid: ""), personSaid: ""))
+    }
+
+    @Test func saysTheWarningsAndIgnoresTheModelsText() async throws {
+        let model = ScriptedBackend(steps: [.init(call: "calendar_create_event", args: proposal()), .init(answer: "Quedó para el jueves.")])
+        let local = ScriptedBackend(tier: .localOpen, modelName: "qwen3:8b", steps: [.init(answer: "no")])
+        let h = try await Harness(backends: [model, local], privacy: .ownHardware)
+        let turn = await h.agent.respond(to: "Agenda almuerzo con Mateo el viernes a la 1")
+        #expect(turn.outcome == .awaitingConfirmation)
+        #expect(turn.reply == """
+            Pendiente de tu confirmación en la app: “Almuerzo con Mateo” · vie 6 nov 2026, 13:00–14:00 · sin hora de fin: 1 hora por defecto
+            - Se cruza con Almuerzo con Mateo, 12:30–13:30
+            - Puede estar repetido: ese día ya tienes “Almuerzo con Mateo”
+            """)
+        #expect(await local.requestCount() == 0)
+    }
+
+    @Test func theStepsShownNeverCarryAModelsText() async throws {
+        let seen = Steps()
+        let small = ScriptedBackend(steps: [.init(call: "calendar_list_events", args: ["from": "2026-11-04"]), .init(answer: "A las 23:59.")])
+        let local = ScriptedBackend(tier: .localOpen, modelName: "qwen3:8b", steps: [.init(answer: "Odontólogo a las 10:00.")])
+        let h = try await Harness(backends: [small, local], privacy: .ownHardware)
+        _ = await h.agent.respond(to: "¿Qué tengo hoy?") { seen.add($0) }
+        #expect(seen.all == [
+            .thinking(.onDevice), .tool("calendar_list_events"), .answering, .reviewing,
+            .correcting, .tool("calendar_list_events"), .answering, .reviewing, .thinking(.localOpen), .reviewing,
+        ])
+    }
+
+    @Test func aSecondHeldEventNeedsAModel() async throws {
+        let model = ScriptedBackend(steps: [
+            .init(call: "calendar_create_event", args: proposal()), .init(call: "calendar_create_event", args: proposal("Almuerzo", "13:00")),
+            .init(answer: "Te propuse dos; falta tu confirmación."),
+        ])
+        let h = try await Harness(backends: [model], privacy: .deviceOnly)
+        #expect(await h.agent.respond(to: "Agenda almuerzo con Mateo el viernes a la 1").reply == "Te propuse dos; falta tu confirmación.")
+    }
+}
+
+private final class Steps: @unchecked Sendable {
+    private let lock = NSLock()
+    private var steps: [TurnStep] = []
+    func add(_ step: TurnStep) { lock.withLock { steps.append(step) } }
+    var all: [TurnStep] { lock.withLock { steps } }
 }
 
 /// A calendar Kith has no access to.

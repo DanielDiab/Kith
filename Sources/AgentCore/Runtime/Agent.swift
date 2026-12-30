@@ -79,7 +79,11 @@ public actor Agent {
         self.now = now
     }
 
-    public func respond(to userText: String, client: Client = .app, history: [ChatMessage] = []) async -> AgentTurn {
+    /// `onStep` hears what is happening as it happens; it never gets a model's text.
+    public func respond(
+        to userText: String, client: Client = .app, history: [ChatMessage] = [],
+        onStep: @escaping @Sendable (TurnStep) -> Void = { _ in }
+    ) async -> AgentTurn {
         turnCounter += 1
         // Spans are timed on the wall clock; `now` is the person's "today", frozen in the demo week.
         let recorder = TraceRecorder(masker: masker, prices: prices)
@@ -114,7 +118,7 @@ public actor Agent {
         // 2. Route in code.
         let gate = ToolGate(
             registry: registry, policy: policy, client: client, pending: pending, recorder: recorder,
-            masker: masker, userText: userText)
+            masker: masker, userText: userText, onStep: onStep)
         let tools = gate.visibleSpecs()
         let instructions = Self.instructions(now: now(), timeZone: config.timeZone, language: Language.name(of: userText))
         let promptTokens = Self.estimateTokens(instructions: instructions, userText: userText, history: history, tools: tools)
@@ -126,6 +130,14 @@ public actor Agent {
         }
         await recorder.record(.route, decision.tier.rawValue, startedAt: t, tier: decision.tier, model: decision.model,
                               detail: Self.routeDetail(decision))
+
+        /// The held event was all the person asked for, so the code announces it: the title, the
+        /// hours and the warnings are already on the card, and a model could only get them wrong.
+        func settled() async -> AgentTurn? {
+            guard let write = await gate.settledWrite else { return nil }
+            await recorder.record(.outputGuard, Self.writtenByCode, startedAt: await recorder.time(), detail: ["pending_id": write.id])
+            return await finish(Replies.waiting([write], notices: gate.visibleNotices(write), spanish), .awaitingConfirmation, gate: gate)
+        }
 
         // 3. Model with gated tools, then the output guard. On a failed check: one correction on
         //    the same tier, then one escalation to the next tier, then a safe fallback.
@@ -141,18 +153,24 @@ public actor Agent {
         // A reply that passed the output guard but left the request unfinished (no data read,
         // or no change proposed when one was asked for). True, so better than the fallback.
         var unfinished: String?
-        var saidCreated = false
+        // A model called a waiting change done, or left out that it waits.
+        var hidesWaiting = false
         for _ in 0..<6 {
             guard let backend = backends[decision.tier] else { break }
             t = await recorder.time()
+            onStep(retries > 0 ? .correcting : .thinking(decision.tier))
             let reply: ModelReply
             do {
                 reply = try await backend.respond(
-                    to: ModelRequest(instructions: instructions, messages: messages, tools: tools), tools: gate)
+                    to: ModelRequest(
+                        instructions: instructions, messages: messages, tools: tools,
+                        multiStep: Router.complexity(of: userText) == .complex), tools: gate)
                 await recorder.record(.model, backend.modelName, startedAt: t, tier: decision.tier, model: backend.modelName, usage: reply.usage)
+                if let turn = await settled() { return turn }
             } catch {
                 await recorder.record(.model, backend.modelName, status: .failed, startedAt: t, tier: decision.tier,
                                       model: backend.modelName, detail: ["error": "\(error)"])
+                if let turn = await settled() { return turn }
                 guard let next = await escalate(from: decision, promptTokens: promptTokens, userText: userText, recorder: recorder) else { break }
                 decision = next
                 retries = 0
@@ -161,16 +179,17 @@ public actor Agent {
             }
 
             t = await recorder.time()
+            onStep(.reviewing)
             let verdict = outputGuard.check(reply.text, evidence: Evidence(toolResults: await gate.results, userText: userText))
             if verdict.passed, !reply.text.isEmpty {
                 await recorder.record(.outputGuard, "output", startedAt: t, detail: ["claims_checked": String(verdict.checkedClaims)])
-                guard let gap = await gap(needsData: needsData, gate: gate, reply: reply.text) else {
+                guard let gap = await gap(needsData: needsData, gate: gate, userText: userText, reply: reply.text) else {
                     let held = await gate.heldWrites
                     return await finish(reply.text, held.isEmpty ? .answered : .awaitingConfirmation, gate: gate)
                 }
                 // True but unfinished: one nudge on the same tier, then the next tier.
-                if gap == .saysEventExists {
-                    saidCreated = true
+                if gap == .saysEventExists || gap == .confirmationNotMentioned {
+                    hidesWaiting = true
                     // The event is held now, so an earlier tier's "¿a qué hora?" is out of date.
                     if await !gate.heldWrites.isEmpty { unfinished = nil }
                 } else {
@@ -200,14 +219,15 @@ public actor Agent {
             retries = 0
             await gate.startTier()
         }
-        let waiting = await waitingEvents(gate: gate)
-        if saidCreated, unfinished == nil, !waiting.isEmpty {
-            // No tier would drop the word, so the code says it.
-            let outcome: AgentTurn.Outcome = await gate.heldWrites.isEmpty ? .answered : .awaitingConfirmation
-            return await finish(Replies.waiting(waiting, spanish), outcome, gate: gate)
+        let held = await gate.heldWrites
+        let waiting = held.isEmpty ? await waitingEvents(gate: gate) : held
+        if hidesWaiting, unfinished == nil, !waiting.isEmpty {
+            // No tier would say it right, or the next one failed, so the code says it.
+            return await finish(
+                Replies.waiting(waiting, notices: held.flatMap(gate.visibleNotices), spanish),
+                held.isEmpty ? .answered : .awaitingConfirmation, gate: gate)
         }
         if let unfinished {
-            let held = await gate.heldWrites
             return await finish(unfinished, held.isEmpty ? .answered : .awaitingConfirmation, gate: gate)
         }
         return await finish(Replies.safeFallback(spanish), .failedSafe, gate: gate, unverified: lastUnverified)
@@ -223,9 +243,13 @@ public actor Agent {
         case confirmationNotMentioned = "a change is held and the reply doesn't say it awaits confirmation"
         /// An event is waiting for confirmation and the reply calls it scheduled or created.
         case saysEventExists = "an event awaits confirmation and the reply calls it scheduled or created"
+        /// "Tienes una cita el jueves a las 06:30": true, and it doesn't say which.
+        case eventNotNamed = "gives an event's time without saying which event"
     }
 
     static let createEventTool = "calendar_create_event"
+    /// The span of an answer no model wrote: see `ToolGate.settledWrite`.
+    public static let writtenByCode = "written by code"
 
     /// Events the person hasn't confirmed yet, from this turn or an earlier one.
     private func waitingEvents(gate: ToolGate) async -> [PendingWrite] {
@@ -235,7 +259,7 @@ public actor Agent {
 
     /// Checked in code after the output guard. A tool the gate refused counts as an attempt:
     /// saying "I can't" is then the right answer.
-    private func gap(needsData: Bool, gate: ToolGate, reply: String) async -> Gap? {
+    private func gap(needsData: Bool, gate: ToolGate, userText: String, reply: String) async -> Gap? {
         let held = await gate.heldWrites
         let waiting = await waitingEvents(gate: gate)
         if !waiting.isEmpty {
@@ -248,7 +272,18 @@ public actor Agent {
         if !(await gate.deniedTools).isEmpty { return nil }
         if gate.writeRequested, held.isEmpty { return .noChangeProposed }
         if needsData, (await gate.attemptedTools).isEmpty { return .noDataRead }
+        if held.isEmpty, Self.leavesEventsUnnamed(reply, asked: userText, results: await gate.results) { return .eventNotNamed }
         return nil
+    }
+
+    /// The reply gives a clock time, the calendar was read, and neither the reply nor the
+    /// question has a word from any event's title.
+    static func leavesEventsUnnamed(_ reply: String, asked: String, results: [JSONValue]) -> Bool {
+        let titles = results.flatMap { $0["events"]?.arrayValue ?? [] }.compactMap { $0["title"]?.stringValue }
+        guard !titles.isEmpty, Text.firstMatch(#"\b\d{1,2}:\d{2}\b"#, in: reply) != nil else { return false }
+        func words(_ s: String) -> [String] { Text.fold(s).split { !$0.isLetter && !$0.isNumber }.map(String.init).filter { $0.count >= 4 } }
+        let named = Set(words(reply) + words(asked))
+        return !titles.contains { words($0).contains(where: named.contains) }
     }
 
     /// Runs a held write after the person confirms it in the app.
@@ -423,10 +458,11 @@ enum Replies {
             : "I couldn't verify that answer against your data, so I won't give it. Could you ask another way?"
     }
 
-    /// Written by the code from the held event itself, when no model would say it right.
-    static func waiting(_ writes: [PendingWrite], _ es: Bool) -> String {
+    /// Written by the code from the held event itself, when no model is needed to say it or none
+    /// would say it right. Notices have been through the data guard.
+    static func waiting(_ writes: [PendingWrite], notices: [WriteNotice] = [], _ es: Bool) -> String {
         let events = writes.map { $0.summary.hasPrefix("Create ") ? String($0.summary.dropFirst("Create ".count)) : $0.summary }
-        let list = events.joined(separator: "\n")
+        let list = (events + notices.map { "- \($0.text)" }).joined(separator: "\n")
         return es ? "Pendiente de tu confirmación en la app: \(list)" : "Waiting for your confirmation in the app: \(list)"
     }
 
@@ -447,6 +483,11 @@ enum Replies {
             return """
             [Platform] You proposed a change, and it is waiting for the person's confirmation in the app. Answer again and \
             tell them what you proposed and that they need to confirm it.
+            """
+        case .eventNotNamed:
+            return """
+            [Platform] You gave the time of an event without saying which one. Answer again with the title of each event, \
+            as the tool result gives it.
             """
         case .saysEventExists:
             return """

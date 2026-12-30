@@ -78,7 +78,7 @@ struct MenuBarPanel: View {
                     }
                 PrivacyMenu()
             }
-            if model.busy { ThinkingRow() }
+            if model.busy { ThinkingRow(text: model.progress) }
             if let last = model.items.last(where: { !$0.fromPerson && $0.notice == nil }) {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 10) {

@@ -78,6 +78,7 @@ public struct AnthropicBackend: LanguageBackend {
                     ToolCall(id: id, name: use["name"]?.stringValue ?? "", arguments: use["input"] ?? [:]))
                 results.append(["type": "tool_result", "tool_use_id": .string(id), "content": .string(output.jsonString())])
             }
+            if await tools.settledWrite != nil { return ModelReply(text: "", usage: usage) }
             messages.append(["role": "user", "content": .array(results)])
         }
         throw BackendError.failed("no answer after \(maxRounds) tool rounds")

@@ -62,9 +62,17 @@ enum HTTP {
     }
 
     static func get(_ url: URL, client: any HTTPClient, timeout: TimeInterval) async -> Bool {
+        await fetch(url, client: client, timeout: timeout) != nil
+    }
+
+    static func getJSON(_ url: URL, client: any HTTPClient, timeout: TimeInterval) async -> JSONValue? {
+        await fetch(url, client: client, timeout: timeout).flatMap { try? JSONValue.parse(String(decoding: $0, as: UTF8.self)) }
+    }
+
+    private static func fetch(_ url: URL, client: any HTTPClient, timeout: TimeInterval) async -> Data? {
         var request = URLRequest(url: url, timeoutInterval: timeout)
         request.httpMethod = "GET"
-        guard let (_, status) = try? await client.send(request) else { return false }
-        return (200..<300).contains(status)
+        guard let (data, status) = try? await client.send(request), (200..<300).contains(status) else { return nil }
+        return data
     }
 }

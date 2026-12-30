@@ -22,6 +22,7 @@ public actor ToolGate {
     private let detector: InjectionDetector
     private let masker: PIIMasker
     private let userText: String
+    private let onStep: @Sendable (TurnStep) -> Void
     /// Whether the person's message asked for a change. The agent also uses it to notice a
     /// model that was asked for a change and proposed none.
     public nonisolated let writeRequested: Bool
@@ -36,12 +37,14 @@ public actor ToolGate {
     private var callCounts: [String: Int] = [:]
     /// A read this turn returned planted instructions, even if the model only saw the marker.
     private var readFlaggedData = false
+    private var wholeRequest = false
 
     public init(
         registry: ToolRegistry, policy: PermissionPolicy, client: Client, pending: PendingWriteStore,
         recorder: TraceRecorder, masker: PIIMasker, userText: String, writeRequested: Bool? = nil,
-        detector: InjectionDetector = InjectionDetector()
+        detector: InjectionDetector = InjectionDetector(), onStep: @escaping @Sendable (TurnStep) -> Void = { _ in }
     ) {
+        self.onStep = onStep
         self.registry = registry
         self.policy = policy
         self.client = client
@@ -53,6 +56,12 @@ public actor ToolGate {
         // An MCP client calling a write tool is an explicit request from that client; the
         // person still confirms it in the app. Inside the agent, intent comes from the message.
         self.writeRequested = writeRequested ?? WriteIntent.isRequested(in: userText)
+    }
+
+    /// The one held write, when it is all the person asked for. Nothing is left for a model to
+    /// do: a backend stops its loop here and the agent announces the write itself.
+    public var settledWrite: PendingWrite? {
+        wholeRequest && heldWrites.count == 1 && deniedTools.isEmpty ? heldWrites[0] : nil
     }
 
     public var flaggedData: Bool { !flaggedFields.isEmpty }
@@ -105,6 +114,8 @@ public actor ToolGate {
             return ["error": .string("Missing arguments: \(missing.joined(separator: ", ")). Call again with them.")]
         }
 
+        onStep(.tool(call.name))
+        defer { onStep(.answering) }
         if decision == .holdForConfirmation {
             return await hold(call, handler: handler, start: start, args: args)
         }
@@ -161,6 +172,7 @@ public actor ToolGate {
             tool: call.name, arguments: arguments, summary: summary, client: client,
             proposedAfterFlaggedData: readFlaggedData, notices: notices)
         heldWrites.append(write)
+        wholeRequest = handler.isWholeRequest(arguments, personSaid: userText)
         calledTools.append(call.name)
         let result = heldResult(write)
         results.append(result)
@@ -207,12 +219,17 @@ public actor ToolGate {
             "summary": .string(write.summary),
             "note": "Nothing has changed yet. The person must confirm this in the app. Say it is waiting for their confirmation.",
         ]
-        let shared = write.notices.filter { n in registry.spec(named: n.source).map { policy.decide($0, for: client) == .allow } ?? false }
+        let shared = visibleNotices(write)
         if !shared.isEmpty {
             result["warnings"] = .array(shared.map { .string($0.text) })
             result["warnings_note"] = "Tell the person about these too. They decide; don't change the event yourself."
         }
         return .object(result)
+    }
+
+    /// The warnings this client may read.
+    public nonisolated func visibleNotices(_ write: PendingWrite) -> [WriteNotice] {
+        write.notices.filter { n in registry.spec(named: n.source).map { policy.decide($0, for: client) == .allow } ?? false }
     }
 
     private func sanitize(_ value: JSONValue, tool: String) -> (value: JSONValue, flagged: Int, excerpt: String) {

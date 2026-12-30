@@ -1,4 +1,4 @@
-import AgentCore
+@testable import AgentCore
 import Foundation
 import Testing
 
@@ -206,6 +206,24 @@ struct ComputedTests {
     }
 }
 
+@Suite("Events are named")
+struct NamedEventsTests {
+    private let thursday: [JSONValue] = [["events": [["title": "Gimnasio", "start": "2026-11-05T06:30:00-05:00"]]]]
+
+    @Test func asksWhichEventWhenTheReplyOnlyGivesATime() async throws {
+        #expect(Agent.leavesEventsUnnamed("Sí, tienes una cita el jueves a las 06:30.", asked: "¿Tengo algo el jueves?", results: thursday))
+        #expect(!Agent.leavesEventsUnnamed("Tienes gimnasio a las 06:30.", asked: "¿Tengo algo el jueves?", results: thursday))
+        #expect(!Agent.leavesEventsUnnamed("Es a las 06:30.", asked: "¿A qué hora es el gimnasio?", results: thursday))
+        #expect(!Agent.leavesEventsUnnamed("Sí, una cosa.", asked: "¿Tengo algo el jueves?", results: thursday))
+        let model = ScriptedBackend(attempts: [
+            [.init(call: "calendar_list_events", args: ["from": "2026-11-05"]), .init(answer: "Tienes una cita a las 06:30.")],
+            [.init(answer: "Tienes gimnasio a las 06:30.")],
+        ])
+        let h = try await Harness(backends: [model], privacy: .deviceOnly)
+        #expect(await h.agent.respond(to: "¿Tengo algo el jueves?").reply == "Tienes gimnasio a las 06:30.")
+    }
+}
+
 @Suite("Held changes are announced")
 struct AnnouncedTests {
     @Test func asksAgainWhenTheReplyHidesAHeldChange() async throws {
@@ -217,10 +235,23 @@ struct AnnouncedTests {
             [.init(answer: "Propuse Gimnasio el viernes de 07:00 a 08:00; confírmalo en la app.")],
         ])
         let h = try await Harness(backends: [model])
-        let turn = await h.agent.respond(to: "Agéndame gimnasio el viernes de 7 a 8")
+        let turn = await h.agent.respond(to: "Agéndame gimnasio el viernes de 7 a 8 y dime si estoy libre")
         #expect(turn.outcome == .awaitingConfirmation)
         #expect(turn.reply.contains("confírmalo"))
         #expect(turn.heldWrites.count == 1)
+    }
+
+    /// Seen with the real models: the event was on the card, Qwen timed out, and the answer was
+    /// "No se ha encontrado una propuesta de almuerzo con Mateo".
+    @Test func theCodeAnnouncesItWhenTheNextTierFails() async throws {
+        let small = ScriptedBackend(steps: [
+            .init(call: "reminders_complete", args: ["title": "pasaporte"]), .init(answer: "No encontré ninguna propuesta."),
+        ])
+        let h = try await Harness(backends: [small, FailingBackend()], privacy: .ownHardware)
+        let turn = await h.agent.respond(to: "Marca como hecho el recordatorio de renovar el pasaporte")
+        #expect(turn.outcome == .awaitingConfirmation)
+        #expect(turn.reply.hasPrefix("Pendiente de tu confirmación en la app:"))
+        #expect(turn.reply.contains("Renovar pasaporte"))
     }
 
     @Test func readsOneDayWhenOnlyTheStartIsGiven() async throws {
@@ -228,4 +259,11 @@ struct AnnouncedTests {
         let thursday = try await tool.call(["from": "2026-11-05"])
         #expect(thursday["events"]?.arrayValue?.compactMap { $0["title"]?.stringValue } == ["Gimnasio"])
     }
+}
+
+/// A server that stops answering.
+private struct FailingBackend: LanguageBackend {
+    let tier = Tier.localOpen
+    let modelName = "qwen3:8b"
+    func respond(to request: ModelRequest, tools: ToolGate) async throws -> ModelReply { throw BackendError.unavailable("timed out") }
 }
