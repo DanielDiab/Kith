@@ -105,6 +105,9 @@ public protocol ToolHandler: Sendable {
     /// Whether this write, as resolved, is everything the person's message asked for. Then the
     /// code can announce it and no model has to. When in doubt, false.
     func isWholeRequest(_ arguments: JSONValue, personSaid: String) -> Bool
+    /// The arguments of the reads that answer this question, when it is clearly about this tool's
+    /// data. The code runs them if a model answered without reading. When in doubt, none.
+    func reads(for question: String) -> [JSONValue]
 }
 
 /// A warning for the confirmation card, as a tool finds it. Titles come from data that other
@@ -129,6 +132,8 @@ extension ToolHandler {
     public func notices(_ arguments: JSONValue) async -> [ProposalNotice] { [] }
 
     public func isWholeRequest(_ arguments: JSONValue, personSaid: String) -> Bool { false }
+
+    public func reads(for question: String) -> [JSONValue] { [] }
 
     public func resolve(_ arguments: JSONValue, personSaid: String) async throws -> JSONValue { arguments }
 

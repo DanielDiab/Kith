@@ -105,6 +105,10 @@ public struct ListEvents: ToolHandler {
         ]
     }
 
+    public func reads(for question: String) -> [JSONValue] {
+        AgendaQuestion.reads(for: question, now: now(), format: format)
+    }
+
     /// Pairs of events that overlap in time. Computed here because small models can't be
     /// trusted with interval arithmetic: asked for conflicts, the on-device model and Qwen 8B
     /// both missed a 14:00–15:30 review overlapping a 15:00 interview.

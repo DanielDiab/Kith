@@ -82,6 +82,24 @@ public actor ToolGate {
         callCounts = [:]
     }
 
+    /// Reads the data a question is about, for a model that answered without reading it. The reads
+    /// are calls like any other: same grants, same limit, same data guard, same trace. Empty when
+    /// the question isn't clearly about one tool's data, or that tool was already tried.
+    public func readForQuestion(again: Bool = false) async -> [(tool: String, result: JSONValue)] {
+        guard !writeRequested else { return [] }
+        for spec in visibleSpecs() where spec.effect == .read && (again || !attemptedTools.contains(spec.name)) {
+            let reads = registry.handler(named: spec.name)?.reads(for: userText) ?? []
+            guard !reads.isEmpty else { continue }
+            var out: [(tool: String, result: JSONValue)] = []
+            for (i, arguments) in reads.enumerated() {
+                let result = await execute(ToolCall(id: "code-\(i)", name: spec.name, arguments: arguments))
+                if result["error"] == nil { out.append((spec.name, result)) }
+            }
+            return out
+        }
+        return []
+    }
+
     public func execute(_ call: ToolCall) async -> JSONValue {
         attemptedTools.append(call.name)
         let start = await recorder.time()

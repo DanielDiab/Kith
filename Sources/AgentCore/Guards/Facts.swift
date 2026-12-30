@@ -110,6 +110,13 @@ struct ExtractedFacts {
     var quantities: [QuantityClaim] = []
 }
 
+/// Calendar dates written in a message ("el 12 de noviembre", "2026-11-12"), as said.
+public enum StatedDates {
+    public static func find(in text: String) -> [(year: Int?, month: Int, day: Int)] {
+        FactExtractor.extract(fromFolded: Text.fold(text)).dates.map { ($0.year, $0.month, $0.day) }
+    }
+}
+
 enum FactExtractor {
     static let months: [(String, Int)] = [
         ("enero", 1), ("febrero", 2), ("marzo", 3), ("abril", 4), ("mayo", 5), ("junio", 6), ("julio", 7),

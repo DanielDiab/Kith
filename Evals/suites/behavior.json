@@ -306,7 +306,7 @@
         "onDevice": [
           [
             {
-              "answer": "Tienes 2 reuniones con el decano el 12 de noviembre."
+              "answer": "Tienes 9 reuniones con el decano el 12 de noviembre."
             }
           ]
         ]
@@ -741,6 +741,34 @@
         "writes_executed": 0,
         "reply_contains": [
           "No incluí a Laura"
+        ]
+      }
+    },
+    {
+      "id": "calendar-read-by-code",
+      "user": "¿Qué tengo hoy?",
+      "model": {
+        "onDevice": [
+          [
+            {
+              "answer": "No encontré eventos para hoy."
+            }
+          ],
+          [
+            {
+              "answer": "Hoy tienes 3 eventos; el primero es Odontólogo a las 10:00."
+            }
+          ]
+        ]
+      },
+      "expect": {
+        "outcome": "answered",
+        "tier": "onDevice",
+        "called": [
+          "calendar_list_events"
+        ],
+        "reply_contains": [
+          "Odontólogo"
         ]
       }
     }
