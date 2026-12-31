@@ -243,7 +243,7 @@ public actor Agent {
             var evidence = Evidence(toolResults: await gate.results, userText: userText)
             // A correction may have named events that didn't fit in the model's context.
             evidence.toolResults += toldOverlaps.map { ["events": .array($0.titles.map(JSONValue.string)), "overlap_local": .string($0.when)] }
-            let verdict = outputGuard.check(reply.text, evidence: evidence)
+            let verdict = outputGuard.check(reply.text, evidence: evidence, today: now())
             if verdict.passed, !reply.text.isEmpty {
                 await recorder.record(.outputGuard, "output", startedAt: t, detail: ["claims_checked": String(verdict.checkedClaims)])
                 guard let gap = await gap(needsData: needsData, gate: gate, userText: userText, reply: reply.text) else {
@@ -288,6 +288,8 @@ public actor Agent {
                 }
             } else {
                 lastUnverified = verdict.unverified
+                // "He creado el evento", with the event on its card: what was said before it is out of date.
+                if await !gate.heldWrites.isEmpty { unfinished = nil }
                 let listed = verdict.unverified.map { "\($0.kind.rawValue): \($0.text)" }.joined(separator: "; ")
                 await recorder.record(.outputGuard, "output", status: .failed, startedAt: t,
                                       detail: ["unverified": listed.isEmpty ? "empty answer" : listed])
@@ -313,8 +315,10 @@ public actor Agent {
         }
         let held = await gate.heldWrites
         let waiting = held.isEmpty ? await waitingEvents(gate: gate) : held
-        if hidesWaiting, unfinished == nil, !waiting.isEmpty {
-            // No tier would say it right, or the next one failed, so the code says it.
+        if hidesWaiting || !held.isEmpty, unfinished == nil, !waiting.isEmpty {
+            // No tier would say it right, or the next one failed, so the code says it: "no pude
+            // verificar" next to a card that waits would leave the person guessing.
+            await recorder.record(.outputGuard, Self.writtenByCode, startedAt: await recorder.time(), detail: ["after": "no model said it right"])
             return await finish(
                 Replies.waiting(waiting, notices: held.flatMap(gate.visibleNotices), spanish),
                 held.isEmpty ? .answered : .awaitingConfirmation, gate: gate)
@@ -323,9 +327,13 @@ public actor Agent {
             return await finish(unfinished, held.isEmpty ? .answered : .awaitingConfirmation, gate: gate)
         }
         // No answer passed, but what the person asked about is in the data, and that needs no model.
+        if let read = await gate.readForThePerson() {
+            await recorder.record(.outputGuard, Self.calendarByCode, startedAt: await recorder.time(), detail: ["events": String(Agenda.events(in: read).count)])
+            return await finish(Replies.fromTheCalendar(read, overlaps: await gate.overlaps, asked: asksForOverlaps, spanish), .answered, gate: gate)
+        }
         if asksForOverlaps, case let found = await gate.overlaps, !found.isEmpty {
             await overlapsByCode()
-            return await finish(Replies.fromTheCalendar(await gate.results, overlaps: found, spanish), .answered, gate: gate)
+            return await finish(Replies.fromTheCalendar(await gate.results, overlaps: found, asked: true, spanish), .answered, gate: gate)
         }
         return await finish(Replies.safeFallback(spanish), .failedSafe, gate: gate, unverified: lastUnverified)
     }
@@ -350,6 +358,8 @@ public actor Agent {
     /// The span of an answer whose overlaps the code wrote.
     public static let overlapsByCode = "overlaps written by code"
     static let agendaByCode = "events written by the code"
+    /// The span of an answer that is the calendar itself, because no model's could be verified.
+    public static let calendarByCode = "calendar written by code"
 
     /// Events the person hasn't confirmed yet, from this turn or an earlier one.
     private func waitingEvents(gate: ToolGate) async -> [PendingWrite] {
@@ -561,7 +571,11 @@ enum Replies {
     /// Written by the code from the held event itself, when no model is needed to say it or none
     /// would say it right. Notices have been through the data guard.
     static func waiting(_ writes: [PendingWrite], notices: [WriteNotice] = [], _ es: Bool) -> String {
-        let events = writes.map { $0.summary.hasPrefix("Create ") ? String($0.summary.dropFirst("Create ".count)) : $0.summary }
+        let events = writes.map { w in
+            if w.summary.hasPrefix("Create ") { return String(w.summary.dropFirst("Create ".count)) }
+            guard es, w.summary.hasPrefix("Mark “"), w.summary.hasSuffix("” as done") else { return w.summary }
+            return "marcar " + w.summary.dropFirst("Mark ".count).dropLast(" as done".count) + " como hecho"
+        }
         let list = (events + notices.map { "- \($0.text)" }).joined(separator: "\n")
         return es ? "Pendiente de tu confirmación en la app: \(list)" : "Waiting for your confirmation in the app: \(list)"
     }
@@ -574,10 +588,14 @@ enum Replies {
 
     /// Written by the code when no model gave an answer that could be verified: the events as the
     /// model got them, after the data guard, and the overlaps.
-    static func fromTheCalendar(_ results: [JSONValue], overlaps found: [Overlap], _ es: Bool) -> String {
-        let lines = Agenda.events(in: results).map { $0.line("") }
+    static func fromTheCalendar(_ results: [JSONValue], overlaps found: [Overlap], asked: Bool, _ es: Bool) -> String {
         let intro = es ? "No pude verificar la respuesta del modelo, así que esto sale directo de tu calendario:" : "I couldn't verify the model's answer, so this comes straight from your calendar:"
-        return ([intro] + lines).joined(separator: "\n") + "\n\n" + overlaps(found, es)
+        let lines = Agenda.events(in: results).map { $0.line("") }
+        guard !lines.isEmpty else { return intro + (es ? " no hay eventos en esas fechas." : " there are no events on those dates.") }
+        let list = ([intro] + lines).joined(separator: "\n")
+        if !found.isEmpty { return list + "\n\n" + overlaps(found, es) }
+        let none = asked && results.allSatisfy { $0["overlaps"]?.arrayValue?.isEmpty == true }
+        return list + (none ? "\n\n" + (es ? "Ninguno se cruza con otro." : "None of them overlap.") : "")
     }
 
     /// Written by the code under an answer that left events out when the person asked for their week.

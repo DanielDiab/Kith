@@ -23,6 +23,11 @@ enum Text {
         return out
     }
 
+    /// Sentences and list lines, without their last mark.
+    static func sentences(_ text: String) -> [String] {
+        text.split(whereSeparator: \.isNewline).flatMap { $0.split(separator: try! Regex(#"[.;!?](?=\s|$)"#)) }.map(String.init)
+    }
+
     /// First match of `pattern` in `text`, or nil. Invalid patterns are a programming error.
     static func firstMatch(_ pattern: String, in text: String) -> String? {
         let regex: Regex<AnyRegexOutput>

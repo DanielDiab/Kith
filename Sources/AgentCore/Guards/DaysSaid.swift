@@ -25,6 +25,8 @@ struct DaysSaid {
     /// "Por la mañana", "this morning". Not "mañana", which is a day.
     private(set) var saysMorning = false
     var namesADay: Bool { !mentions.isEmpty }
+    /// "Del 4 al 10 de noviembre".
+    var isASpan: Bool { span == .between }
 
     /// Whether "there are no overlaps", said with these words, denies this one. No day named: it does.
     func denies(_ overlap: Overlap) -> Bool {
@@ -139,12 +141,13 @@ struct DaysSaid {
         c.timeZone = TimeZone(identifier: "UTC")!
         return c
     }
-    private static func number(_ y: Int, _ m: Int, _ d: Int) -> Int? {
+    static func number(_ y: Int, _ m: Int, _ d: Int) -> Int? {
         utc.date(from: DateComponents(year: y, month: m, day: d)).map { Int(($0.timeIntervalSince1970 / 86_400).rounded(.down)) }
     }
+    static func year(_ n: Int) -> Int { utc.component(.year, from: Date(timeIntervalSince1970: Double(n) * 86_400)) }
     private static func dayOfMonth(_ n: Int) -> Int { utc.component(.day, from: Date(timeIntervalSince1970: Double(n) * 86_400)) }
     /// 1 January 1970 was a Thursday.
-    private static func weekday(_ n: Int) -> Int { ((n + 4) % 7 + 7) % 7 }
+    static func weekday(_ n: Int) -> Int { ((n + 4) % 7 + 7) % 7 }
 
     private static func letter(_ n: Int) -> String { String(UnicodeScalar(UInt8(97 + min(n, 25)))) }
     private static func index(_ s: String) -> Int? { s.unicodeScalars.first.map { Int($0.value) - 97 } }

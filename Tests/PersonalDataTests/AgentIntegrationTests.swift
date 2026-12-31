@@ -158,7 +158,7 @@ struct AgentTests {
     @Test func fallsBackSafelyWhenNothingVerifies() async throws {
         let small = ScriptedBackend(steps: [.init(answer: "Tienes 9 reuniones con el decano.")])
         let h = try await Harness(backends: [small], privacy: .deviceOnly)
-        let turn = await h.agent.respond(to: "¿Qué tengo hoy?")
+        let turn = await h.agent.respond(to: "¿Qué recordatorios tengo?")
         #expect(turn.outcome == .failedSafe)
         #expect(turn.reply.contains("No pude verificar"))
     }

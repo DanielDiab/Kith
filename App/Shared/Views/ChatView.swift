@@ -464,6 +464,8 @@ struct TurnStatus: Equatable {
             let checked = review?.detail["claims_checked"].flatMap(Int.init) ?? 0
             if review?.name == Agent.writtenByCode {
                 out.append(TurnStatus(symbol: "checkmark.shield.fill", text: "Written from the event, not by a model", color: .kithLeaf))
+            } else if review?.name == Agent.calendarByCode {
+                out.append(TurnStatus(symbol: "checkmark.shield.fill", text: "Written from your calendar, not by a model", color: .kithLeaf))
             } else if review?.name == Agent.overlapsByCode {
                 out.append(TurnStatus(symbol: "checkmark.shield.fill", text: "Overlaps written from your calendar, not by a model", color: .kithLeaf))
             } else if checked > 0 {
