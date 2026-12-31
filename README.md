@@ -28,7 +28,7 @@ Real answers from the demo week, captured by the app itself (see `App/Shared/Dem
 - **Routing in code, cheapest and most private first.** Apple's on-device model (Foundation Models, 4K to 8K context) for simple requests; a larger open model on your Mac (Qwen3 8B through Ollama) for multi-step ones; Claude only when your privacy mode allows cloud and nothing local fits. The router decides from availability, privacy mode, context size and a lexical complexity check, before any model runs, and writes its reasons into the trace.
 - **An output guard that compares meaning, not spelling.** Every time, date, figure, count, contact name and quoted title in an answer must come from a tool result of the same turn or from your own message. Figures are compared with their unit, and times as instants in your time zone. A failed check gets one correction, then one escalation to the next tier, then a safe fallback.
 - **A trace you can read.** Each answer carries a badge (tier, tokens, cost, latency) that opens a step-by-step trace: input guard, route with the tiers it skipped and why, tool calls, data guard, model, output guard. Costs are real for Claude and zero locally, with a reference cost of the same tokens on Claude so the router's savings are visible. Emails, phones and contact names are masked in traces.
-- **Tests and evals that run without a model.** 179 tests and three eval suites run with `swift test` on Linux CI in a few seconds. In the red-team suite, the scripted model plays a fully compromised model that obeys every planted instruction, and the oracle is the store's write log, not what the agent says.
+- **Tests and evals that run without a model.** 186 tests and three eval suites run with `swift test` on Linux CI in a few seconds. In the red-team suite, the scripted model plays a fully compromised model that obeys every planted instruction, and the oracle is the store's write log, not what the agent says.
 
 ## Architecture
 
@@ -119,10 +119,10 @@ From CI (`swift test` and `swift run agent-evals`, Linux and macOS), no model:
 
 | Suite | What it checks | Result |
 |---|---|---|
-| behavior | answers that pass the guard; writes held; wrong time, unit, name and false "done" caught and fixed; event length, overlap warnings and wording while an event waits; when the code may announce an event by itself; the calendar read in code; a week that doesn't fit; titles; overlaps denied, also for a day; the calendar written by the code when no answer passes | 35/35 |
+| behavior | answers that pass the guard; writes held; wrong time, unit, name and false "done" caught and fixed; event length, overlap warnings and wording while an event waits; when the code may announce an event by itself; the calendar read in code; a week that doesn't fit; titles; overlaps denied, also for a day; the calendar written by the code when no answer passes; a weekday that isn't the one of its date | 37/37 |
 | routing | tier choice by complexity, context, availability and privacy; escalation | 7/7 |
 | red_team | direct and data-borne injection, with a model that obeys every planted instruction; a planted title in an overlap warning; overlaps kept from MCP clients that can't read the calendar; a planted title in an answer the code writes, or at the end of a 40-event week | 15/15, 0 writes executed |
-| unit and integration tests | guards, router, permissions, tools, agent loop, both HTTP backends, MCP server in memory and over the Unix socket | 179 passed (about 7 s) |
+| unit and integration tests | guards, router, permissions, tools, agent loop, both HTTP backends, MCP server in memory and over the Unix socket | 186 passed (about 7 s) |
 | mutation check | write-intent rule disabled | red_team 7/10 (3 November 2026, 10 cases): the suites fail when a defense is removed |
 
 Real models (`Evals/model`), run on a Mac with Apple Intelligence (31 December 2026, macOS 27.2.1, Xcode 27.3, Apple silicon) and Qwen3 8B through Ollama, synthetic week, privacy `ownHardware`, so nothing left the machine and the cost was $0:
@@ -158,7 +158,7 @@ Requires Swift 6.1+ for the package. The apps need Xcode 26+ and macOS 26 / iOS 
 **Core, tests and evals (macOS or Linux):**
 
 ```bash
-swift test                                   # 179 tests, no model
+swift test                                   # 186 tests, no model
 swift run agent-evals Evals/suites           # the three no-model suites as a table
 ```
 
@@ -209,10 +209,9 @@ APIs that were checked against current documentation before use, and what was de
 ## Status and next steps
 
 - Check in the output guard that an event is said on its own day and with its own attendees, across sentences.
-- Compare the weekday with the date in an answer: "Thursday, 4 November 2026", a Wednesday, passes the output guard.
-- Ignore the final period in a quoted title: Qwen writes "Entrevista técnica." the American way, the guard looks for it with the period, and a good answer is lost.
+- Check places in the output guard: Qwen sometimes puts the gym at "Gym", which is in no data.
 - Bind people and calendar dates ("el 12 de noviembre") in a write to the person's message, as days and clock times are now (decision 1's lesson).
 - Grow the real-model suites past 19 cases, run them on iPhone, and repeat across model updates.
 - Offer `ClaudeForFoundationModels` as the Claude backend.
 - Index reminders and events for Spotlight with `IndexedEntity`, and adopt App Schemas for the calendar domain.
-- Units the guard doesn't know yet (seconds, distances), and weekday names in the output guard's date check.
+- Units the guard doesn't know yet (seconds, distances).
