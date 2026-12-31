@@ -9,15 +9,19 @@ import Testing
 private actor EndlessBackend: LanguageBackend {
     nonisolated let tier = Tier.onDevice
     nonisolated let modelName = "apple-on-device"
-    nonisolated let timeLimit: Duration? = .milliseconds(150)
+    nonisolated let timeLimit: Duration?
     private let first: [ToolCall]
     /// What it still asks for once it was cancelled, as a session that hasn't stopped yet would.
     private let late: ToolCall?
     private(set) var wasCancelled = false
     private(set) var lateResult: JSONValue?
+    private(set) var ended = false
+    private var released = false
 
     init(first: [ToolCall] = [], late: ToolCall? = nil) {
         self.first = first
+        // Time to get its calls in first, also on a busy machine.
+        timeLimit = first.isEmpty ? .milliseconds(150) : .seconds(1)
         self.late = late
     }
 
@@ -26,14 +30,19 @@ private actor EndlessBackend: LanguageBackend {
         for call in first { _ = await tools.execute(call, attempt: attempt) }
         while !Task.isCancelled { try? await Task.sleep(for: .milliseconds(5)) }
         wasCancelled = true
-        // It doesn't stop when told: it asks for a tool, and only then ends.
-        try? await Task { try await Task.sleep(for: .milliseconds(100)) }.value
+        // It doesn't stop when told: it goes on until the test lets it end, and asks for a tool first.
+        // Two minutes at most: an agent that waits for it has to fail the test, not block CI.
+        let giveUp = ContinuousClock.now + .seconds(120)
+        while !released, ContinuousClock.now < giveUp { try? await Task { try await Task.sleep(for: .milliseconds(5)) }.value }
         if let late { lateResult = await tools.execute(late, attempt: attempt) }
+        ended = true
         return ModelReply(text: "¿¿¿¿¿¿¿¿", usage: .zero)
     }
 
-    func waitForLateCall() async -> JSONValue? {
-        for _ in 0..<200 where lateResult == nil { try? await Task.sleep(for: .milliseconds(10)) }
+    /// Lets it end, and gives what the gate answered to its late call.
+    func release() async -> JSONValue? {
+        released = true
+        while !ended { try? await Task.sleep(for: .milliseconds(5)) }
         return lateResult
     }
 }
@@ -50,12 +59,13 @@ struct TimeLimitTests {
     @Test func isCancelledAndTheNextModelAnswers() async throws {
         let endless = EndlessBackend()
         let h = try await Harness(backends: [endless, local()], privacy: .ownHardware)
-        let started = ContinuousClock.now
         let turn = await h.agent.respond(to: ask)
-        #expect(ContinuousClock.now - started < .seconds(5))
+        // The person has the answer and the model still hasn't stopped: nobody waited for it. Not
+        // measured in seconds, because a busy CI machine can take 30 to run anything.
+        #expect(await !endless.ended)
         #expect(turn.outcome == .awaitingConfirmation && turn.heldWrites.count == 1)
         #expect(turn.trace.spans.contains { $0.kind == .model && $0.status == .failed && $0.detail["error"] == "timedOut" })
-        try await Task.sleep(for: .milliseconds(50))
+        _ = await endless.release()
         #expect(await endless.wasCancelled)
     }
 
@@ -63,8 +73,10 @@ struct TimeLimitTests {
     @Test(arguments: ["Agenda reunirme con Laura mañana a las 3", "Agenda reunirme con Laura mañana a las 3 y dime qué más tengo ese día"])
     func aHeldEventIsAnnouncedByTheCode(message: String) async throws {
         let qwen = local("Reunirse con Laura")
-        let h = try await Harness(backends: [EndlessBackend(first: [create("Reunión con Laura")]), qwen], privacy: .ownHardware)
+        let endless = EndlessBackend(first: [create("Reunión con Laura")])
+        let h = try await Harness(backends: [endless, qwen], privacy: .ownHardware)
         let turn = await h.agent.respond(to: message)
+        _ = await endless.release()
         #expect(turn.outcome == .awaitingConfirmation)
         #expect(turn.reply.hasPrefix("Pendiente de tu confirmación en la app: “Reunión con Laura”"))
         #expect(await h.agent.pendingWrites().count == 1)
@@ -73,8 +85,10 @@ struct TimeLimitTests {
 
     /// Sent back for its title and never fixed: it still reaches the card, with its warning.
     @Test func aTitleSentBackIsNotLost() async throws {
-        let h = try await Harness(backends: [EndlessBackend(first: [create("Cálculo con Laura")]), local()], privacy: .ownHardware)
+        let endless = EndlessBackend(first: [create("Cálculo con Laura")])
+        let h = try await Harness(backends: [endless, local()], privacy: .ownHardware)
         let turn = await h.agent.respond(to: ask)
+        _ = await endless.release()
         #expect(turn.heldWrites.count == 1 && turn.reply.contains("Revisa el título: no dijiste 'Cálculo'"))
     }
 
@@ -82,20 +96,22 @@ struct TimeLimitTests {
         let endless = EndlessBackend(late: create("Reunirse con Laura"))
         let h = try await Harness(backends: [endless, local()], privacy: .ownHardware)
         let turn = await h.agent.respond(to: ask)
-        #expect(await endless.waitForLateCall()?["error"] != nil)
+        #expect(await endless.release()?["error"] != nil)
         #expect(turn.heldWrites.count == 1)
         #expect(await h.agent.pendingWrites().compactMap { $0.arguments["title"]?.stringValue } == ["Reunión con Laura"])
         #expect(await h.store.writeLog.isEmpty)
     }
 
     @Test func withNoOtherModelThePersonGetsAnAnswer() async throws {
-        let h = try await Harness(backends: [EndlessBackend()], privacy: .deviceOnly)
+        let endless = EndlessBackend()
+        let h = try await Harness(backends: [endless], privacy: .deviceOnly)
         #expect(await h.agent.respond(to: "¿Qué tengo hoy?").outcome == .failedSafe)
+        _ = await endless.release()
     }
 
     @Test func aFastModelIsNotTouched() async throws {
-        #expect(try await TimeLimit.run(.seconds(5)) { 7 } == 7)
+        #expect(try await TimeLimit.run(.seconds(600)) { 7 } == 7)
         #expect(try await TimeLimit.run(nil) { 7 } == 7)
-        await #expect(throws: BackendError.contextExceeded) { try await TimeLimit.run(.seconds(5)) { () async throws -> Int in throw BackendError.contextExceeded } }
+        await #expect(throws: BackendError.contextExceeded) { try await TimeLimit.run(.seconds(600)) { () async throws -> Int in throw BackendError.contextExceeded } }
     }
 }
