@@ -21,7 +21,12 @@
     ///
     /// With `"video": true` it also records the scene at real speed to `<name>.mov`, and writes
     /// `<name>.json` with when the question was asked and answered and what the trace measured.
-    /// `scripts/make-demo.swift` turns those into the README video.
+    /// `scripts/make-demo.swift` turns those into the README video. `lead`, `hold` and
+    /// `detailsHold` are the seconds the welcome, the answer and its open details stay on screen.
+    /// `still` is the window size and look of the screenshot, taken of that same answer.
+    ///
+    /// The window has to be in front the whole time, or macOS draws its title bar grey: a scene
+    /// doesn't start without it, and `<name>.json` counts the frames drawn while it wasn't.
     ///
     /// A capture never touches the person's setup: it starts on the demo week with default
     /// settings, doesn't save them, and doesn't read the Claude key.
@@ -38,6 +43,17 @@
         var dark: Bool?
         var width: Double?
         var height: Double?
+        var lead: Double?
+        var hold: Double?
+        var detailsHold: Double?
+        var still: Still?
+
+        struct Still: Decodable {
+            var width: Double
+            var height: Double
+            var details: Bool?
+            var dark: Bool?
+        }
     }
 
     @MainActor
@@ -75,7 +91,12 @@
                         await play(scene, model: model)
                     }
                     log("window: \(mainWindow.map { "\($0.frame)" } ?? "none")")
-                    if let dir { snapshot(to: dir.appendingPathComponent("\(scene.name).png")) }
+                    if let still = scene.still {
+                        resize(width: still.width, height: still.height, dark: still.dark ?? false)
+                        if still.details ?? false { withAnimation(.snappy) { model.expandTraces = true } }
+                        try? await Task.sleep(for: .seconds(1.5))
+                    }
+                    if let dir { await snapshot(to: dir.appendingPathComponent("\(scene.name).png")) }
                 }
                 NSApp.terminate(nil)
             #else
@@ -108,14 +129,7 @@
             await model.apply(s)
             model.expandTraces = false
             #if os(macOS)
-                NSApp.appearance = NSAppearance(named: (scene.dark ?? false) ? .darkAqua : .aqua)
-                if let window = mainWindow, let w = scene.width, let h = scene.height {
-                    window.setFrameAutosaveName("")  // keep the person's own window size
-                    var frame = window.frame
-                    frame.origin.y += frame.height - h
-                    frame.size = CGSize(width: w, height: h)
-                    window.setFrame(frame, display: true)
-                }
+                resize(width: scene.width, height: scene.height, dark: scene.dark ?? false)
             #endif
         }
 
@@ -124,12 +138,35 @@
                 NSApp.windows.first { $0.isVisible && $0.styleMask.contains(.titled) && !($0 is NSPanel) }
             }
 
+            private static func resize(width: Double?, height: Double?, dark: Bool) {
+                NSApp.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+                guard let window = mainWindow, let width, let height else { return }
+                window.setFrameAutosaveName("")  // keep the person's own window size
+                var frame = window.frame
+                frame.origin.y += frame.height - height
+                frame.size = CGSize(width: width, height: height)
+                window.setFrame(frame, display: true)
+            }
+
+            /// Brings the window to the front and waits until macOS says it is.
+            private static func focus() async -> Bool {
+                for _ in 0..<50 {
+                    NSApp.activate()
+                    mainWindow?.makeKeyAndOrderFront(nil)
+                    mainWindow?.makeFirstResponder(nil)  // no blinking cursor or focus ring
+                    try? await Task.sleep(for: .milliseconds(100))
+                    if NSApp.isActive, mainWindow?.isKeyWindow ?? false { return true }
+                }
+                return false
+            }
+
             /// What a recorded scene did, for the edit and for checking the captions against it.
             private struct Recording: Encodable {
                 var name: String
                 var prompts: [String]
                 var marks: [WindowRecorder.Mark]
                 var frames: Int
+                var unfocusedFrames: Int
                 var answers: [Answer]
                 var pending: [String]
 
@@ -148,33 +185,33 @@
             /// answer, and then its details opening.
             private static func record(_ scene: CaptureScene, model: AppModel, in dir: URL) async {
                 await prepare(scene, model: model)
-                NSApp.activate()
-                mainWindow?.makeKeyAndOrderFront(nil)
-                mainWindow?.makeFirstResponder(nil)  // no blinking cursor or focus ring
+                guard await focus() else { return log("not recorded: another app is in front of \(scene.name)") }
                 try? await Task.sleep(for: .seconds(1))
                 guard let window = mainWindow,
                       let recorder = WindowRecorder(window: window, url: dir.appendingPathComponent("\(scene.name).mov"))
                 else { return log("couldn't start recording \(scene.name)") }
                 recorder.start()
-                try? await Task.sleep(for: .seconds(1.5))
+                try? await Task.sleep(for: .seconds(scene.lead ?? 1.5))
                 for prompt in scene.prompts ?? [] {
                     recorder.mark("asked")
                     await ask(prompt, model: model)
                     recorder.mark("answered")
-                    try? await Task.sleep(for: .seconds(scene.details ?? false ? 4 : 7))
+                    try? await Task.sleep(for: .seconds(scene.hold ?? (scene.details ?? false ? 4 : 7)))
                 }
                 if scene.details ?? false {
                     recorder.mark("details")
                     withAnimation(.snappy) { model.expandTraces = true }
-                    try? await Task.sleep(for: .seconds(4))
+                    let reading = scene.detailsHold ?? 8
+                    try? await Task.sleep(for: .seconds(reading / 2))
                     await scrollToEnd(of: window)
-                    try? await Task.sleep(for: .seconds(4))
+                    try? await Task.sleep(for: .seconds(reading / 2))
                 }
                 recorder.mark("end")
                 if let error = await recorder.finish() { log("recording failed: \(error)") }
 
                 let recording = Recording(
                     name: scene.name, prompts: scene.prompts ?? [], marks: recorder.marks, frames: recorder.frames,
+                    unfocusedFrames: recorder.unfocusedFrames,
                     answers: model.items.compactMap { item in
                         item.turn.map {
                             .init(text: item.text, outcome: "\($0.outcome)", tier: $0.tier?.rawValue, latencyMs: $0.trace.latencyMs,
@@ -185,7 +222,7 @@
                 let encoder = JSONEncoder()
                 encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
                 try? encoder.encode(recording).write(to: dir.appendingPathComponent("\(scene.name).json"))
-                log("recorded \(recorder.frames) frames")
+                log("recorded \(recorder.frames) frames, \(recorder.unfocusedFrames) out of focus")
             }
 
             /// Scrolls the conversation to its end over a second, if it doesn't fit.
@@ -212,11 +249,10 @@
             }
 
             /// Draws the window's frame view (title bar included) into a bitmap at screen scale.
-            private static func snapshot(to url: URL) {
+            private static func snapshot(to url: URL) async {
                 // focused, so the title bar shows its colours
-                NSApp.activate()
-                mainWindow?.makeKeyAndOrderFront(nil)
-                RunLoop.main.run(until: Date().addingTimeInterval(0.4))
+                guard await focus() else { return log("no screenshot: another app is in front") }
+                try? await Task.sleep(for: .seconds(0.4))
                 guard let window = mainWindow, let view = window.contentView?.superview,
                       let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds)
                 else { return }

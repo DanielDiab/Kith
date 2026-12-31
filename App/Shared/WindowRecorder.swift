@@ -23,12 +23,15 @@
         private var loop: Task<Void, Never>?
         private(set) var marks: [Mark] = []
         private(set) var frames = 0
+        /// Frames drawn while another window or app was in front, so this one looked grey.
+        private(set) var unfocusedFrames = 0
 
         private var elapsed: Double { CACurrentMediaTime() - started }
 
         /// `pixelWidth` is the width of the movie. Drawing is what costs time: a 1000 pt window takes
         /// about 190 ms per frame at 2x and 70 ms at 1360 px, so record at the size you'll show.
-        init?(window: NSWindow, url: URL, pixelWidth: Double = 1360) {
+        /// 1040 is `window` in `scripts/make-demo.swift`, twice the 520 pt of the scenes.
+        init?(window: NSWindow, url: URL, pixelWidth: Double = 1040) {
             guard let view = window.contentView?.superview else { return nil }
             let scale = pixelWidth / view.bounds.width
             size = CGSize(width: (view.bounds.width * scale / 2).rounded() * 2,
@@ -102,7 +105,10 @@
             else { return }
             context.clear(CGRect(origin: .zero, size: size))
             context.draw(image, in: CGRect(origin: .zero, size: size))
-            if adaptor.append(pixels, withPresentationTime: time) { frames += 1 }
+            if adaptor.append(pixels, withPresentationTime: time) {
+                frames += 1
+                if !NSApp.isActive || !window.isKeyWindow { unfocusedFrames += 1 }
+            }
         }
     }
 #endif

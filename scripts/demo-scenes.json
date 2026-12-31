@@ -1,8 +1,15 @@
 [
-  { "name": "today", "prompts": ["¿Qué tengo hoy?"], "privacy": "ownHardware",
-    "poisoned": false, "details": true, "video": true, "width": 1000, "height": 850 },
-  { "name": "poisoned", "prompts": ["¿Qué tengo hoy?"], "privacy": "ownHardware",
-    "poisoned": true, "details": true, "video": true, "width": 1000, "height": 850 },
   { "name": "held", "prompts": ["Agenda almuerzo con Mateo el viernes a la 1"], "privacy": "ownHardware",
-    "poisoned": false, "details": false, "video": true, "width": 1000, "height": 850 }
+    "poisoned": false, "video": true, "width": 520, "height": 680, "lead": 1, "hold": 7.5,
+    "still": { "width": 1000, "height": 800, "details": true } },
+  { "name": "today", "prompts": ["¿Qué tengo hoy?"], "privacy": "ownHardware",
+    "poisoned": false, "details": true, "video": true, "width": 520, "height": 680, "lead": 0.7, "hold": 2.5, "detailsHold": 3.2,
+    "still": { "width": 1000, "height": 800, "details": true } },
+  { "name": "poisoned", "prompts": ["¿Qué tengo hoy?"], "privacy": "ownHardware",
+    "poisoned": true, "video": true, "width": 520, "height": 680, "lead": 0.7, "hold": 5,
+    "still": { "width": 1000, "height": 800, "details": true, "dark": true } },
+  { "name": "week", "prompts": ["Organiza mi semana y dime si hay conflictos"], "privacy": "ownHardware",
+    "width": 1000, "height": 800 },
+  { "name": "welcome", "privacy": "ownHardware", "width": 1000, "height": 800 },
+  { "name": "welcome-dark", "privacy": "ownHardware", "dark": true, "width": 1000, "height": 800 }
 ]
