@@ -158,6 +158,15 @@ public actor Agent {
         let asksForOverlaps = OverlapCheck.isAsked(in: userText) && !gate.writeRequested
         // Reasoning was there to get the overlaps right, and that is checked in code now.
         let multiStep = Router.complexity(of: userText) == .complex && !asksForOverlaps
+        // Without reasoning, 5 of 6 answers named the overlap and left the week itself out.
+        let wantsAgenda = asksForOverlaps && Agenda.isAsked(in: userText)
+        func complete(_ reply: String) async -> String {
+            // The ones that overlap are told already: that was checked before getting here.
+            let told = await gate.overlaps.flatMap(\.titles)
+            guard wantsAgenda, case let unsaid = Agenda.unsaid(in: reply, results: await gate.results, told: told), !unsaid.isEmpty else { return reply }
+            await recorder.record(.outputGuard, Self.agendaByCode, startedAt: await recorder.time(), detail: ["events": String(unsaid.count)])
+            return reply + "\n\n" + Replies.agenda(unsaid, spanish)
+        }
         let fixedTokens = Self.estimateTokens(instructions: instructions, userText: "", history: [], tools: tools)
         /// The conversation as it fits this tier's context, with the gate told what is left for results.
         func fitted(_ latest: [ChatMessage], for tier: Tier) async -> [ChatMessage] {
@@ -237,7 +246,7 @@ public actor Agent {
                         guard toldOverlaps.isEmpty else {
                             await overlapsByCode()
                             let kept = OverlapCheck.withoutDenials(reply.text)
-                            return await finish((kept.isEmpty ? "" : kept + "\n\n") + Replies.overlaps(miss.overlaps, spanish), .answered, gate: gate)
+                            return await finish(await complete((kept.isEmpty ? "" : kept + "\n\n") + Replies.overlaps(miss.overlaps, spanish)), .answered, gate: gate)
                         }
                         toldOverlaps = miss.overlaps
                         retries += 1
@@ -248,7 +257,7 @@ public actor Agent {
                         corrections = [.assistant(reply.text), .user(Replies.correction(overlaps: miss.overlaps))]
                         continue
                     }
-                    return await finish(reply.text, held.isEmpty ? .answered : .awaitingConfirmation, gate: gate)
+                    return await finish(await complete(reply.text), held.isEmpty ? .answered : .awaitingConfirmation, gate: gate)
                 }
                 // True but unfinished: one nudge on the same tier, then the next tier.
                 if gap == .saysEventExists || gap == .confirmationNotMentioned {
@@ -333,6 +342,7 @@ public actor Agent {
     public static let writtenByCode = "written by code"
     /// The span of an answer whose overlaps the code wrote.
     public static let overlapsByCode = "overlaps written by code"
+    static let agendaByCode = "events written by the code"
 
     /// Events the person hasn't confirmed yet, from this turn or an earlier one.
     private func waitingEvents(gate: ToolGate) async -> [PendingWrite] {
@@ -558,14 +568,14 @@ enum Replies {
     /// Written by the code when no model gave an answer that could be verified: the events as the
     /// model got them, after the data guard, and the overlaps.
     static func fromTheCalendar(_ results: [JSONValue], overlaps found: [Overlap], _ es: Bool) -> String {
-        var lines: [String] = []
-        for event in results.flatMap({ $0["events"]?.arrayValue ?? [] }) {
-            guard let title = event["title"]?.stringValue, let when = event["when_local"]?.stringValue else { continue }
-            let line = Overlap(titles: [title], when: when).line("")
-            if !lines.contains(line) { lines.append(line) }
-        }
+        let lines = Agenda.events(in: results).map { $0.line("") }
         let intro = es ? "No pude verificar la respuesta del modelo, así que esto sale directo de tu calendario:" : "I couldn't verify the model's answer, so this comes straight from your calendar:"
         return ([intro] + lines).joined(separator: "\n") + "\n\n" + overlaps(found, es)
+    }
+
+    /// Written by the code under an answer that left events out when the person asked for their week.
+    static func agenda(_ events: [Overlap], _ es: Bool) -> String {
+        ([es ? "También está en tu calendario:" : "Also in your calendar:"] + events.map { $0.line("") }).joined(separator: "\n")
     }
 
     /// The person's message with what the code read for it, after the data guard.

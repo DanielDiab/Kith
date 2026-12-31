@@ -94,9 +94,25 @@ struct OverlapTests {
         return (turn, model)
     }
 
+    private let rest = "\n- Odontólogo: mié 4 nov 2026, 10:00–10:45\n- Gimnasio: jue 5 nov 2026, 06:30–07:45\n- Almuerzo con Mateo: vie 6 nov 2026, 12:30–13:30\n- Cumpleaños de Laura: sáb 7 nov 2026, 20:00–23:00"
+
+    /// Half of the question is the week: the code adds what the model left out, once each.
+    @Test func theWeekIsThereToo() async throws {
+        let conflict = "El \(project) se cruza con la Entrevista técnica el miércoles."
+        let (short, model) = try await turn([conflict])
+        #expect(short.reply == conflict + "\n\nTambién está en tu calendario:" + rest)
+        #expect(short.trace.spans.contains { $0.name == Agent.agendaByCode })
+        #expect(await model.requestCount() == 1)
+        // Whole already, in the model's words: nothing to add.
+        let whole = conflict + " Odontólogo, gimnasio, almuerzo con Mateo y cumpleaños de Laura."
+        #expect(try await turn([whole]).0.reply == whole)
+        // Only about conflicts: the week isn't part of the question.
+        #expect(try await turn([conflict], ask: "¿Hay conflictos esta semana?").0.reply == conflict)
+    }
+
     @Test func theModelGetsOneChanceToFixIt() async throws {
         let (turn, model) = try await turn(["No hay conflictos.", "Proyecto de grado se cruza con Entrevista técnica el miércoles."])
-        #expect(turn.outcome == .answered && turn.reply == "Proyecto de grado se cruza con Entrevista técnica el miércoles.")
+        #expect(turn.outcome == .answered && turn.reply == "Proyecto de grado se cruza con Entrevista técnica el miércoles.\n\nTambién está en tu calendario:" + rest)
         let last = try #require(await model.requests.last?.messages.last?.content)
         #expect(last.hasPrefix("[Platform] The calendar has events that overlap") && last.contains("Entrevista técnica: mié 4 nov 2026, 15:00–15:30"))
         #expect(await model.requestCount() == 2)
@@ -105,7 +121,8 @@ struct OverlapTests {
     @Test func thenTheCodeWritesThemAndDropsTheDenial() async throws {
         let (turn, model) = try await turn(["No hay conflictos.", "El viernes almuerzas con Mateo. No hay conflictos en tu semana."])
         #expect(turn.outcome == .answered)
-        #expect(turn.reply == "El viernes almuerzas con Mateo.\n\nSe cruzan en tu calendario:\n- \(project) y Entrevista técnica: mié 4 nov 2026, 15:00–15:30")
+        #expect(turn.reply == "El viernes almuerzas con Mateo.\n\nSe cruzan en tu calendario:\n- \(project) y Entrevista técnica: mié 4 nov 2026, 15:00–15:30"
+            + "\n\nTambién está en tu calendario:" + rest)
         #expect(turn.trace.spans.contains { $0.name == Agent.overlapsByCode })
         #expect(await model.requestCount() == 2)
     }

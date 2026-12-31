@@ -126,7 +126,44 @@ enum OverlapCheck {
         }
     }
 
-    private static func words(_ s: String) -> Set<String> {
+    static func words(_ s: String) -> Set<String> {
         Set(Text.fold(s).split { !$0.isLetter && !$0.isNumber }.map(String.init).filter { $0.count >= 4 })
+    }
+}
+
+/// "Organiza mi semana y dime si hay conflictos" asks for two things. `OverlapCheck` looks after the
+/// overlaps; this, after the week.
+enum Agenda {
+    static func isAsked(in userText: String) -> Bool {
+        let text = Text.fold(userText)
+        return Text.firstMatch(#"\b(?:organi[zcs]\w*|planific\w*|planea\w*|plan|orden[ae]\w*|resum\w*|summari[sz]e)\b"#, in: text) != nil
+            && Text.firstMatch(#"\b(?:semana|agenda|calendario|week|schedule|calendar)\b"#, in: text) != nil
+    }
+
+    /// The events as the model got them, after the data guard, each one once.
+    static func events(in results: [JSONValue]) -> [Overlap] {
+        var found: [Overlap] = []
+        for event in results.flatMap({ $0["events"]?.arrayValue ?? [] }) {
+            guard let title = event["title"]?.stringValue, let when = event["when_local"]?.stringValue else { continue }
+            let one = Overlap(titles: [title], when: when)
+            if !found.contains(one) { found.append(one) }
+        }
+        return found
+    }
+
+    /// Those the reply doesn't give: neither the whole title, nor both its times next to part of it.
+    /// Saying one twice is better than leaving one out.
+    static func unsaid(in reply: String, results: [JSONValue], told: [String] = []) -> [Overlap] {
+        let lines = Text.fold(reply).split(separator: "\n").map(String.init)
+        let said = OverlapCheck.words(reply)
+        return events(in: results).filter { event in
+            if event.titles[0] != ToolGate.withheldMarker, told.contains(event.titles[0]) { return false }
+            let title = OverlapCheck.words(event.titles[0])
+            if event.titles[0] != ToolGate.withheldMarker, !title.isEmpty, title.isSubset(of: said) { return false }
+            let times = Text.matches(#"\d{1,2}:\d{2}"#, in: event.when).map(\.text)
+            return times.isEmpty || !lines.contains { line in
+                times.allSatisfy(line.contains) && (title.isEmpty || !title.isDisjoint(with: OverlapCheck.words(line)))
+            }
+        }
     }
 }
