@@ -243,7 +243,7 @@ public actor Agent {
             var evidence = Evidence(toolResults: await gate.results, userText: userText)
             // A correction may have named events that didn't fit in the model's context.
             evidence.toolResults += toldOverlaps.map { ["events": .array($0.titles.map(JSONValue.string)), "overlap_local": .string($0.when)] }
-            let verdict = outputGuard.check(reply.text, evidence: evidence)
+            let verdict = outputGuard.check(reply.text, evidence: evidence, today: now())
             if verdict.passed, !reply.text.isEmpty {
                 await recorder.record(.outputGuard, "output", startedAt: t, detail: ["claims_checked": String(verdict.checkedClaims)])
                 guard let gap = await gap(needsData: needsData, gate: gate, userText: userText, reply: reply.text) else {

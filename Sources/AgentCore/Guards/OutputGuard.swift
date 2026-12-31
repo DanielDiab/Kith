@@ -42,12 +42,17 @@ public struct OutputGuard: Sendable {
         self.knownNames = knownNames
     }
 
-    public func check(_ answer: String, evidence: Evidence) -> OutputVerdict {
+    /// `today` lets it check "el 8 de noviembre no hay eventos"; without it, any date the data
+    /// doesn't have is rejected.
+    public func check(_ answer: String, evidence: Evidence, today: Date? = nil) -> OutputVerdict {
         let index = EvidenceIndex(evidence, timeZone: timeZone)
         let folded = Text.fold(answer)
         let facts = FactExtractor.extract(fromFolded: folded)
         var unverified: [Claim] = []
         var checked = 0
+        // True and spelled out nowhere: the code works them out from what was read.
+        let emptyDays = today.map { EmptyDays(evidence.toolResults, today: $0, timeZone: timeZone) }
+        let overlapLength = OverlapLength(evidence.toolResults)
 
         for t in facts.times {
             checked += 1
@@ -55,11 +60,11 @@ public struct OutputGuard: Sendable {
         }
         for d in facts.dates {
             checked += 1
-            if !index.hasDate(d) { unverified.append(Claim(kind: .date, text: d.text)) }
+            if !index.hasDate(d), emptyDays?.backs(d, inFolded: folded) != true { unverified.append(Claim(kind: .date, text: d.text)) }
         }
         for q in facts.quantities {
             checked += 1
-            if !index.hasQuantity(q) { unverified.append(Claim(kind: q.isCount ? .count : .quantity, text: q.text)) }
+            if !index.hasQuantity(q), !overlapLength.backs(q, inFolded: folded) { unverified.append(Claim(kind: q.isCount ? .count : .quantity, text: q.text)) }
         }
         for name in knownNames {
             let n = Text.fold(name)
@@ -94,8 +99,7 @@ public struct OutputGuard: Sendable {
         guard !index.records.isEmpty else { return [] }
         let names = knownNames.map(Text.fold).filter { $0.count >= 3 }
         var out: [Claim] = []
-        for segment in text.split(whereSeparator: \.isNewline).flatMap({ $0.split(separator: try! Regex(#"[.;!?](?=\s|$)"#)) }) {
-            let line = String(segment)
+        for line in Text.sentences(text) {
             let times = FactExtractor.extract(fromFolded: line).times
             guard !times.isEmpty else { continue }
             for name in names where line.contains(name) {
