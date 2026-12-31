@@ -62,6 +62,10 @@ public struct OutputGuard: Sendable {
             checked += 1
             if !index.hasDate(d), emptyDays?.backs(d, inFolded: folded) != true { unverified.append(Claim(kind: .date, text: d.text)) }
         }
+        for mistake in Weekdays(known: index.days).mistakes(inFolded: folded) where !index.dataText.contains(mistake.said) {
+            checked += 1
+            unverified.append(Claim(kind: .weekday, text: "\(mistake.said) → \(mistake.right)"))
+        }
         for q in facts.quantities {
             checked += 1
             if !index.hasQuantity(q), !overlapLength.backs(q, inFolded: folded) { unverified.append(Claim(kind: q.isCount ? .count : .quantity, text: q.text)) }
@@ -79,7 +83,11 @@ public struct OutputGuard: Sendable {
         for m in Text.matches(#"[“"«]([^”"»\n]{3,80})[”"»]"#, in: answer) {
             guard let inner = m.groups[0] else { continue }
             checked += 1
-            if !index.foldedText.contains(Text.fold(inner).trimmingCharacters(in: .whitespaces)) {
+            let quoted = Text.fold(inner).trimmingCharacters(in: .whitespaces)
+            // "Entrevista técnica." closes the quote the American way. Without its mark it has to be
+            // a whole title: a part of one is no more right for ending in a period.
+            let marked = quoted.last == "." || quoted.last == ","
+            if !index.foldedText.contains(quoted), !(marked && index.titles.contains(String(quoted.dropLast()))) {
                 unverified.append(Claim(kind: .quotedTitle, text: inner))
             }
         }
@@ -187,7 +195,14 @@ struct EvidenceIndex {
     var times: Set<LocalTime> = []
     var dates: Set<LocalDate> = []
     var records: [Record] = []
+    /// Whole titles of events and reminders, folded.
+    var titles: Set<String> = []
     var foldedText = ""
+    /// The tool results alone, without the person's words.
+    var dataText = ""
+    /// The days of the events and reminders that were read. Without any, those the results mention:
+    /// the range that was read, or the event on a card.
+    var days: [Int] = []
 
     init(_ evidence: Evidence, timeZone: TimeZone) {
         var calendar = Calendar(identifier: .gregorian)
@@ -196,7 +211,9 @@ struct EvidenceIndex {
         var qs: [Quantity] = []
         var ts: Set<LocalTime> = []
         var ds: Set<LocalDate> = []
+        var instants: Set<LocalDate> = []
         var rs: [Record] = []
+        var names: Set<String> = []
 
         func localTime(_ date: Date) -> LocalTime {
             let c = calendar.dateComponents([.hour, .minute], from: date)
@@ -215,7 +232,8 @@ struct EvidenceIndex {
         func addInstant(_ date: Date) {
             let c = calendar.dateComponents([.year, .month, .day, .hour, .minute], from: date)
             ts.insert(LocalTime(hour: c.hour ?? -1, minute: c.minute ?? -1))
-            ds.insert(LocalDate(year: c.year ?? 0, month: c.month ?? 0, day: c.day ?? 0))
+            instants.insert(LocalDate(year: c.year ?? 0, month: c.month ?? 0, day: c.day ?? 0))
+            ds.formUnion(instants)
         }
 
         func addText(_ s: String) {
@@ -257,6 +275,10 @@ struct EvidenceIndex {
                 } else if let due = fields["due"]?.stringValue.flatMap(ISODate.parseInstant) {
                     rs.append(Record(text: Text.fold(strings(value).joined(separator: " ")), times: [localTime(due)]))
                 }
+                // An overlap has its events as titles alone.
+                for title in [fields["title"]].compactMap({ $0?.stringValue }) + (fields["events"]?.arrayValue ?? []).compactMap(\.stringValue) {
+                    names.insert(Text.fold(title).trimmingCharacters(in: .whitespaces))
+                }
                 for key in fields.keys.sorted() {
                     walk(fields[key]!, path: path.isEmpty ? key : "\(path).\(key)")
                 }
@@ -266,11 +288,14 @@ struct EvidenceIndex {
         }
 
         for result in evidence.toolResults { walk(result, path: "") }
+        dataText = texts.joined(separator: "\n")
+        days = (instants.isEmpty ? ds.filter { $0.year > 0 } : instants).compactMap { DaysSaid.number($0.year, $0.month, $0.day) }
         addText(evidence.userText)
         quantities = qs
         times = ts
         dates = ds
         records = rs
+        titles = names
         foldedText = texts.joined(separator: "\n")
     }
 

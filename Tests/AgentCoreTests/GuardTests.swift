@@ -156,6 +156,21 @@ struct OutputGuardTests {
         #expect(!check("Tienes “Reunión con el decano” mañana.", [dentist]).passed)
     }
 
+    /// The American way of closing a quote: the mark isn't part of the title. The title is, whole.
+    @Test(arguments: [
+        ("There is a conflict with \"Entrevista técnica.\" Let me know.", true), ("“Entrevista técnica,” at 15:00.", true),
+        ("Se cruza con «Entrevista técnica.»", true), ("\"Entrevista técnica\" a las 15:00.", true),
+        ("\"Entrevista.\"", false), ("\"técnica,\"", false), ("\"Reunión con el decano.\"", false), ("\"Entrevista técnica del lunes.\"", false),
+        ("\"Entrevista técnica..\"", false), ("\"Entrevista técnica.,\"", false), ("\"Entrevista técnica!\"", false), ("\"Videollamada.\"", false),
+    ])
+    func ignoresOneMarkAtTheEndOfAQuotedTitle(reply: String, passes: Bool) {
+        let interview: JSONValue = ["events": [["title": "Entrevista técnica", "location": "Videollamada", "start": "2026-11-04T15:00:00-05:00", "end": "2026-11-04T16:00:00-05:00"]]]
+        #expect(check(reply, [interview]).unverified.allSatisfy { $0.kind != .quotedTitle } == passes, "\(reply)")
+        // The titles of an overlap whose events didn't fit.
+        #expect(check(reply, [["overlaps": [["events": ["Entrevista técnica", "Odontólogo"], "overlap_local": "mié 4 nov 2026, 15:00–15:30"]]]])
+            .unverified.allSatisfy { $0.kind != .quotedTitle } == passes, "\(reply)")
+    }
+
     @Test func rejectsClaimsOfWritesThatDidNotHappen() {
         let v = check("Listo, ya quedó agendado.", [dentist])
         #expect(v.unverified.contains { $0.kind == .writeWithoutAction })

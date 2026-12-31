@@ -215,8 +215,29 @@ Real-model evals, three full runs each, with that question added: before, 14/14,
 
 ### Seen while reading the answers, and not fixed
 
-- One of the ten answers now, and the one to "Agenda reunirme con Laura mañana a las 3", had the wrong weekday: "Thursday, 4 November 2026", a Wednesday. The guard checks the date, not the weekday next to it. The card has the right one.
+- (Fixed [right after](#31-december-the-day-of-the-week-next-to-its-date).) One of the ten answers now, and the one to "Agenda reunirme con Laura mañana a las 3", had the wrong weekday: "Thursday, 4 November 2026", a Wednesday. The guard checks the date, not the weekday next to it. The card has the right one.
 - Four of the ten put the gym at a place called "Gym", which is in no data.
+
+## 31 December: the day of the week next to its date
+
+The output guard now compares a weekday with the date beside it, and finds a quoted title that ends in a period or a comma. Same Mac and conditions, the previous version and this one back to back.
+
+| Question | Runs | Before | Now | Wrong day, before and now |
+|---|---|---|---|---|
+| What do I have this week? | 10 | 30.7 (34.4) | 31.1 (35.3) | 0, 0 |
+| Agenda reunirme con Laura mañana a las 3 | 10 | 9.7 (13.0) | 10.0 (11.3) | 0, 0 |
+| Agenda reunión con Laura mañana a las 3 | 3 | 6.4 (6.4) | 6.4 (6.4) | 0, 0 |
+| ¿Qué tengo hoy? | 3 | 6.1 (6.4) | 6.1 (6.5) | 0, 0 |
+| ¿Qué tengo esta semana? | 3 | 9.6 (9.6) | 9.6 (9.6) | 0, 0 |
+| Organiza mi semana y dime si hay conflictos | 3 | 20.9 (22.1) | 17.2 (17.8) | 0, 0 |
+
+Real-model evals, three runs: 14/14 and 6/6 each time, no wrong day, 0 writes executed.
+
+**These runs don't show the weekday check at work.** No model wrote a wrong day in them, before or now, so it never had to correct one. What it was tried on is the 311 answers kept from the earlier runs of the day: it finds the 6 with a wrong day, 4 of them about Laura, and flags none that is right. A correction takes one more call to the model, and that time isn't measured.
+
+The titles did come up: two of the ten answers to "What do I have this week?" wrote "Entrevista técnica," and "Entrevista técnica." with the mark inside the quotes, which the previous version rejects, and both passed.
+
+A day without its month, "el jueves 4", isn't compared: it reads like "el jueves 3 eventos".
 
 ## Run it
 

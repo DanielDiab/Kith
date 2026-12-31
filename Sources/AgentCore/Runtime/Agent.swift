@@ -672,8 +672,13 @@ enum Replies {
     /// Sent as a user message with a `[Platform]` prefix: Charter measured that a correction
     /// sent this way changes the model's answer, while a trailing system message didn't.
     static func correction(_ unverified: [Claim]) -> String {
-        let items = unverified.map { "\($0.text) (\($0.kind.rawValue))" }.joined(separator: ", ")
-        return """
+        let days = unverified.filter { $0.kind == .weekday }.map(\.text).joined(separator: "; ")
+        let fix = "a date with the wrong day of the week. Each one, and the right day: \(days)."
+        if !days.isEmpty, unverified.allSatisfy({ $0.kind == .weekday }) {
+            return "[Platform] Your answer has \(fix) Answer again with the right days and the rest as it was. Do not say a change was made."
+        }
+        let items = unverified.filter { $0.kind != .weekday }.map { "\($0.text) (\($0.kind.rawValue))" }.joined(separator: ", ")
+        return (days.isEmpty ? "" : "[Platform] Your answer has \(fix)\n") + """
         [Platform] Your answer included facts that are not in any tool result: \(items.isEmpty ? "an empty answer" : items). \
         Answer again using only data from tool results, or call a tool to get it. Do not say a change was made.
         """

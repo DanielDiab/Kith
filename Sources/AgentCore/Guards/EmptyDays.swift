@@ -34,6 +34,9 @@ struct EmptyDays {
         }
     }
 
+    /// "El viernes 8 de noviembre", when it is a Sunday, isn't.
+    private var weekdaysAreRight: Weekdays { Weekdays(known: ranges.flatMap { [$0.lowerBound, $0.upperBound] }) }
+
     func backs(_ claim: DateClaim, inFolded text: String) -> Bool {
         guard !ranges.isEmpty, wasRead(claim) else { return false }
         let lines = text.split(separator: "\n").map { $0.filter { !"*_`#|".contains($0) }.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
@@ -80,8 +83,8 @@ struct EmptyDays {
 
     /// Says there is nothing, says nothing else, and it is so for every day it names.
     private func isEmpty(_ sentence: String) -> Bool {
-        let text = Self.withMonths(sentence)
-        guard Text.firstMatch(Self.nothing, in: text) != nil, Self.leftover(text, dropping: [Self.nothing]).isSubset(of: Self.filler), weekdaysAreRight(text) else { return false }
+        let text = Weekdays.withMonths(sentence)
+        guard Text.firstMatch(Self.nothing, in: text) != nil, Self.leftover(text, dropping: [Self.nothing]).isSubset(of: Self.filler), weekdaysAreRight.mistakes(inFolded: text).isEmpty else { return false }
         let days = DaysSaid(in: text, today: today, timeZone: timeZone)
         return FactExtractor.extract(fromFolded: text).dates.allSatisfy(wasRead) && !busy.contains(where: days.includes)
     }
@@ -89,7 +92,7 @@ struct EmptyDays {
     /// "Tu semana del 4 al 10 de noviembre:". What follows is the whole list, so all of it has to
     /// be in that range.
     private func introducesTheWeek(_ sentence: String) -> Bool {
-        let text = Self.withMonths(sentence)
+        let text = Weekdays.withMonths(sentence)
         let days = DaysSaid(in: text, today: today, timeZone: timeZone)
         return days.isASpan && !busy.isEmpty && busy.allSatisfy(days.includes) && Self.leftover(text).isSubset(of: Self.introduction)
     }
@@ -122,35 +125,4 @@ struct EmptyDays {
             return years.contains { DaysSaid.number($0, d.month, d.day).map(range.contains) ?? false }
         }
     }
-
-    /// "El viernes 8 de noviembre", when it is a Sunday.
-    private func weekdaysAreRight(_ text: String) -> Bool {
-        let names = Self.weekdays.joined(separator: "|")
-        return FactExtractor.extract(fromFolded: text).dates.allSatisfy { d in
-            let date = NSRegularExpression.escapedPattern(for: d.text)
-            let said = Text.matches(#"\b("# + names + #"),?\s+(?:el\s+|the\s+)?"# + date + "|" + date + #"[\s,(]+("# + names + #")\b(?!\s+(?:el\s+)?\d)"#, in: text)
-                .compactMap { ($0.groups[0] ?? $0.groups[1]).flatMap(Self.weekdays.firstIndex) }.map { $0 % 7 }
-            guard !said.isEmpty else { return true }
-            let years = d.year.map { [$0] } ?? ranges.flatMap { [DaysSaid.year($0.lowerBound), DaysSaid.year($0.upperBound)] }
-            return years.compactMap { DaysSaid.number($0, d.month, d.day) }.contains { n in ranges.contains { $0.contains(n) } && said.allSatisfy { $0 == DaysSaid.weekday(n) } }
-        }
-    }
-
-    /// "Del 4 al 10 de noviembre" and "8, 9 y 10 de noviembre", with the month on every number.
-    private static func withMonths(_ sentence: String) -> String {
-        var text = sentence
-        let month = "(" + FactExtractor.monthAlternation + ")"
-        let between = #"(\s*(?:,|–|-|\bal?\b|\by\b|\band\b|\bto\b|\bthrough\b|\bhasta\b|\bni\b)\s*(?:el\s+)?)"#
-        for _ in 0..<8 {
-            if let m = Text.matches(#"\b(\d{1,2})"# + between + #"(\d{1,2})\s+(?:de\s+)?"# + month + #"\b"#, in: text).first(where: { !$0.text.contains("§") }),
-               let day = m.groups[0], let gap = m.groups[1], let next = m.groups[2], let name = m.groups[3] {
-                text.replaceSubrange(m.range, with: "\(day) de \(name)\(joined(gap))\(next) de \(name)")
-            } else if let m = Text.matches(#"\b"# + month + #"\s+(\d{1,2})"# + between + #"(\d{1,2})\b(?!\s*(?::|\d|de\b|"# + FactExtractor.monthAlternation + "))", in: text).first,
-                      let name = m.groups[0], let day = m.groups[1], let gap = m.groups[2], let next = m.groups[3] {
-                text.replaceSubrange(m.range, with: "\(day) de \(name)\(joined(gap))\(name) \(next)")
-            } else { break }
-        }
-        return text
-    }
-    private static func joined(_ gap: String) -> String { gap.contains("–") || gap.contains("-") ? " a " : gap }
 }
