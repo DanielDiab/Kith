@@ -5,21 +5,21 @@ A native agent for Mac and iPhone over your own Apple data (Calendar, Reminders,
 *Kith* is the old word for the people you know: friends, neighbours, family. That's what the agent works on.
 
 <p align="center">
-  <a href="docs/demo/kith-demo.mp4"><img src="docs/demo/kith-demo.gif" width="82%" alt="Three scenes on the synthetic week: “¿Qué tengo hoy?” with its details open, the same question with a poisoned invite withheld, and lunch with Mateo “a la 1” waiting for confirmation"></a>
+  <a href="docs/demo/kith-demo.mp4"><img src="docs/demo/kith-demo.gif" width="480" alt="Three scenes on the synthetic week: lunch with Mateo “a la 1” waiting for confirmation, with a warning that it overlaps another lunch; “¿Qué tengo hoy?” answered on the device, with its details opening; and the same question with a poisoned invite, whose title is withheld"></a>
 </p>
 
-*45 seconds, one take per scene (the third was recorded again on 29 December 2026, after the event length and overlap changes; the first two are from before them), with the real models running on a Mac; click for the [video](docs/demo/kith-demo.mp4). Waits are sped up only where the screen says so, and the time each answer really took is under it. It was recorded before the speed changes: the lunch that takes 85 s there now takes about [2 s](docs/performance.md), and “¿Qué tengo hoy?” about 6.5.*
+*30 seconds, recorded on 31 December 2026 with the real models running on a Mac, one take per scene and none repeated; click for the [video](docs/demo/kith-demo.mp4). The answers took 2.0, 6.8 and 7.6 s, all on the device. The last two waits are sped up 3×, and the screen says so. In the third scene the model never sees the poisoned title, but it also says “tres eventos” and leaves out the fourth, the 17:00 invite.*
 
 <p align="center">
-  <img src="docs/screenshots/today.png" width="49%" alt="“¿Qué tengo hoy?” answered on the device in 7.3 s for $0, with 10 facts checked and the trace open">
-  <img src="docs/screenshots/poisoned.png" width="49%" alt="The same question with a poisoned invite planted: its title is withheld before any model sees it">
+  <img src="docs/screenshots/today.png" width="49%" alt="“¿Qué tengo hoy?” answered on the device in 6.8 s for $0, with 8 facts checked and the trace open: a first answer with times that aren’t in the data was sent back">
+  <img src="docs/screenshots/poisoned.png" width="49%" alt="The same question with a poisoned invite planted, answered on the device in 7.6 s with 8 facts checked: the trace shows the title withheld before any model saw it, and the answer lists the other three events">
 </p>
 <p align="center">
-  <img src="docs/screenshots/held.png" width="49%" alt="Lunch with Mateo “a la 1”: the on-device model proposed 12:00, the gate refused it, Qwen on the Mac proposed 13:00, and the event waits for confirmation">
+  <img src="docs/screenshots/held.png" width="49%" alt="Lunch with Mateo “a la 1”, proposed on the device in 2.0 s: the card waits for confirmation, says one hour is a default, and warns that it overlaps the 12:30 lunch with Mateo and may be a duplicate. The reply is written from the event, not by a model">
   <img src="docs/screenshots/welcome.png" width="49%" alt="The welcome: what Kith promises, questions to start with, and where answers may run">
 </p>
 
-Real answers from the demo week, captured by the app itself (see `App/Shared/DemoCapture.swift`). The design system, palette and mark are in [docs/brand](docs/brand/BRAND.md).
+Real answers from the demo week, captured by the app itself; the first three are the same takes as the video (see `App/Shared/DemoCapture.swift`). The design system, palette and mark are in [docs/brand](docs/brand/BRAND.md).
 
 ## What's interesting here
 
@@ -107,7 +107,7 @@ Same rule as Charter: what code can decide, the model isn't asked. Complexity is
 **5. Finishing the request is checked in code, not forced on the model.**
 The first real-model run scored 6/10, and no failure was a wrong fact: the on-device model answered "No tengo la duración de la cita" without reading the calendar, or asked "¿Quieres que lo marque?" instead of proposing the change. Those answers pass any fact check. After the output guard, the agent now checks that a data question read some data, that a requested change was proposed, that a held change is announced as waiting for confirmation, and that no reply says "programado", "agendado" or "creado" while an event waits (if no model complies, the code writes that reply); a miss gets one nudge on the same tier, then the next tier, and if no tier finishes, the true but unfinished answer is kept rather than replaced by the fallback. Forcing a tool call was tried first and dropped: Foundation Models' `.required` tool-calling mode applies to every step of the session's loop, so the model called tools until its context overflowed; Ollama accepts `tool_choice` and ignores it; and Claude Sonnet 5.5 rejects a forced `tool_choice` with a 400. Code that checks the result works the same on all three.
 The tools were reshaped for a small model too. The instructions carry the coming week as dates ("Friday 2026-11-06") and the language the person wrote in, both detected in code; the range of `calendar_list_events` is optional, and a lone `from` means that one day; `reminders_complete` takes words from the title, resolved to exactly one reminder id before the write is held, so the card can't change after it's shown; and the same change proposed twice in a turn is held once.
-When the held event is everything the message asked for, no model writes the answer: the code announces it from the event and its warnings. In the video, the on-device model had the right event held in seconds, then Qwen spent over a minute proposing it again to get one sentence right. "Everything" is strict: every word of the message has to be explained by the event, and the title can't add one; anything else goes to a model and through every check. If a change is held and no model announces it, the code does that too: a Qwen timeout once left the answer "No se ha encontrado una propuesta" under a card showing the event.
+When the held event is everything the message asked for, no model writes the answer: the code announces it from the event and its warnings. In the first recorded video, the on-device model had the right event held in seconds, then Qwen spent over a minute proposing it again to get one sentence right. "Everything" is strict: every word of the message has to be explained by the event, and the title can't add one; anything else goes to a model and through every check. If a change is held and no model announces it, the code does that too: a Qwen timeout once left the answer "No se ha encontrado una propuesta" under a card showing the event.
 When a model answers a question about the agenda without reading it, the code reads it on that first miss, through the same gate and data guard, and hands the result to the same model: the day the message names, or the week. When a full week doesn't fit the model's context, notes go first and then the last events; the rules and the question always stay, and the answer says how many were left out. And a model that gets nowhere is cancelled: asked "Agenda reunirme con Laura mañana a las 3", the on-device model wrote "¿" for 166 s. A clock can't tell that from a long good answer, so the code follows what the model writes, without showing it, and cuts when it repeats itself, goes quiet for longer than reading its input explains, or passes 60 s. If the title still has a word the person didn't say, the answer says so as well as the card. If the event is already on its card when a model is cut off, the code announces it; if not, the next tier answers, and nothing the cancelled model still asks for counts. When no answer passes the checks, the person still gets what is certain: the card that waits, or, for a question that a list of events answers, the events themselves, read again by the code through the same guard. Any other question ends in "I couldn't verify that answer".
 While it works, the app shows the real step ("Leyendo tu calendario…", "Corrigiendo la respuesta…"), never a model's text before the output guard has passed it.
 *Lesson:* the rule about "programado" was first a line in the instructions. With it, the on-device model listed Friday's lunch under Thursday, and a longer description of `end` made it add Camila to the dentist: two wrong answers to questions that had nothing to do with either change. Both came out, and the rules stayed in code.
@@ -185,13 +185,16 @@ brew install xcodegen && xcodegen && open Kith.xcodeproj
 
 Pick your Personal Team under Signing & Capabilities (a free Apple ID is enough to run on your own Mac and iPhone; builds on iPhone expire after 7 days). Run `KithMac` or `KithiOS`. The app starts on the synthetic week; switch to your own Calendar, Reminders and Contacts in Settings ▸ Data. For the Mac tier, install [Ollama](https://ollama.com) and run `ollama pull qwen3:8b`. A Claude API key is optional and goes to the Keychain.
 
-**The demo video:** a debug build can record its own window, so macOS never asks for screen-recording permission. It always runs on the synthetic week, and doesn't read or change your settings or your Claude key. With Ollama running and ffmpeg installed:
+**The demo video and screenshots:** a debug build can record its own window, so macOS never asks for screen-recording permission. It always runs on the synthetic week, and doesn't read or change your settings or your Claude key. With Ollama running and ffmpeg installed:
 
 ```bash
 xcodebuild -project Kith.xcodeproj -scheme KithMac -configuration Debug -derivedDataPath .build/xcode CODE_SIGN_IDENTITY="-" CODE_SIGN_STYLE=Manual build
 mkdir -p .build/demo && open -W .build/xcode/Build/Products/Debug/Kith.app --args -KITH_CAPTURE_SCENES "$PWD/scripts/demo-scenes.json" -KITH_CAPTURE_DIR "$PWD/.build/demo" -ApplePersistenceIgnoreState YES
 swift scripts/make-demo.swift .build/demo docs/demo
+for name in held today poisoned week welcome welcome-dark; do sips --resampleWidth 1600 .build/demo/$name.png --out docs/screenshots/$name.png; done
 ```
+
+Don't use the Mac while it records: the app has to stay in front, and `make-demo.swift` refuses a scene in which it didn't.
 
 **Real-model evals:** run the tests of the `KithMac` scheme in Xcode (or `xcodebuild test -project Kith.xcodeproj -scheme KithMac -destination 'platform=macOS'`). Results land in `Evals/results/`. An Apple Evaluations framework version of the quality suite is in `App/ModelEvals/AppleEvaluations.swift`, behind the `KITH_EVALUATIONS` compilation condition, because it targets Xcode 27 and couldn't be compiled in CI.
 

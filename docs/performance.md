@@ -26,7 +26,7 @@ In that cold run, creating the event hit the 120 s timeout: Qwen reasoned until 
 
 **Where the 85 seconds went.** Of the time spent creating the event, 72 % was Qwen reasoning, text that Kith throws away; 17 % writing answers and tool calls; 7 % the on-device model; 4 % reading prompts. Tools took 0.03 s. Qwen generates about 21 tokens per second.
 
-**And none of Qwen's time was needed.** In all six runs the on-device model had the right event held, with its warnings, in the first 3 to 5 seconds. What failed was its sentence: "se ha creado", then no mention of the confirmation. That sent the request to Qwen, which proposed the same event again and, in four of the five warm runs, had its own wording rejected ("programado"). The recorded take of 85.1 s was the same: four calls, 1,608 tokens, 76 of the 80 s in Qwen spent generating.
+**And none of Qwen's time was needed.** In all six runs the on-device model had the right event held, with its warnings, in the first 3 to 5 seconds. What failed was its sentence: "se ha creado", then no mention of the confirmation. That sent the request to Qwen, which proposed the same event again and, in four of the five warm runs, had its own wording rejected ("programado"). The take recorded for the README on 29 December, 85.1 s, was the same: four calls, 1,608 tokens, 76 of the 80 s in Qwen spent generating.
 
 ## Each change
 
