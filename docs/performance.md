@@ -1,6 +1,6 @@
 # Where the time goes
 
-Measured on 29 December 2026 on a MacBook Pro (Mac17,2), Apple M5, 10 cores, 24 GB, plugged in, macOS 27.2.1, Ollama 0.32.5 with `qwen3:8b` (Q4_K_M). Synthetic week, privacy `ownHardware`. Seconds, as **median (worst)**. The tool is `kith-bench`: it runs the app's own agent and changes nothing in it.
+Measured on 29 December 2026, and [again on 31 December](#31-december-the-code-reads-trims-and-checks) for the next round of changes, on a MacBook Pro (Mac17,2), Apple M5, 10 cores, 24 GB, plugged in, macOS 27.2.1, Ollama 0.32.5 with `qwen3:8b` (Q4_K_M). Synthetic week, privacy `ownHardware`. Seconds, as **median (worst)**. The tool is `kith-bench`: it runs the app's own agent and changes nothing in it.
 
 `/v1/chat/completions`, which Kith uses, doesn't report time per stage, and switching to `/api/chat` to measure would have measured something else. The stages come from Ollama's log for the same requests; reasoning tokens are counted with the model's own tokenizer.
 
@@ -62,7 +62,7 @@ Other ways of asking, two runs each:
 | Agéndame gimnasio el viernes de 7 a 8 | 7.8 | code, after Qwen |
 | Agenda almuerzo con Mateo y Laura el viernes a la 1 | 9.3 | code, after Qwen |
 
-Two of those are fast and not good: the call was titled "Cálculo con Mateo", and the answer to "dime si se cruza" left the overlap to the card. The on-device model did both; neither is new, and no check catches them yet.
+Two of those are fast and not good: the call was titled "Cálculo con Mateo", and the answer to "dime si se cruza" left the overlap to the card. The on-device model did both; neither was new, and no check caught them then. The title is caught [now](#3-titles).
 
 ### 3. Loading the model early: dropped
 
@@ -76,7 +76,7 @@ Kith told the router that Qwen had 32,768 tokens. Ollama gives it 4,096 on this 
 
 With a real clock, the minute near the top makes Ollama read almost everything again: 37 tokens reused out of about 1,000. Moving the date and time next to the person's message, for Qwen only, reused 819 and cut 1.3 s per question (2.8 to 1.5 s reading). Its evals gave 12, 12 and 11: the miss was a week question that ended with no answer. One miss can be chance, but the rule was that evals don't go down.
 
-## Now
+## After, 29 December
 
 | Question | Total | Model load | On-device model | Qwen reads prompts | Qwen reasons | Qwen writes | Tools | Reasoning tokens | Other output tokens | Qwen calls | Retries + tier changes |
 |---|---|---|---|---|---|---|---|---|---|---|---|
@@ -93,6 +93,71 @@ After unloading the model:
 | Organiza mi semana y dime si hay conflictos | 51.3 (51.3) | 0.8 (0.8) | 0.0 (0.0) | 4.4 (4.4) | 31.7 (31.7) | 14.1 (14.1) | 0.1 (0.1) | 655 (655) | 280 (280) | 2 (2) | 0 + 0 |
 
 "¿Qué tengo hoy?" still loses about 6 s to two on-device attempts that don't read the calendar, before Qwen answers. "Organiza mi semana" had one run of 110 s, when the first answer failed its check and Qwen reasoned again.
+
+## 31 December: the code reads, trims and checks
+
+Same Mac, plugged in, Low Power Mode off, nothing else using Ollama. The previous version and this one were timed back to back: five runs of each question with the model loaded.
+
+| Question | Version | Total | On-device model | Qwen reads prompts | Qwen reasons | Qwen writes | Qwen calls |
+|---|---|---|---|---|---|---|---|
+| ¿Qué tengo hoy? | before | 17.0 (17.6) | 6.4 (7.0) | 1.3 (1.3) | 0.0 (0.0) | 8.8 (9.2) | 2 (2) |
+| | now | **6.5 (6.5)** | 6.4 (6.4) | 0.0 (0.0) | 0.0 (0.0) | 0.0 (0.0) | 0 (0) |
+| Agenda almuerzo con Mateo el viernes a la 1 | before | 1.9 (2.1) | 1.9 (2.1) | 0.0 (0.0) | 0.0 (0.0) | 0.0 (0.0) | 0 (0) |
+| | now | **1.6 (1.6)** | 1.6 (1.6) | 0.0 (0.0) | 0.0 (0.0) | 0.0 (0.0) | 0 (0) |
+| Organiza mi semana y dime si hay conflictos | before | 47.5 (108.5) | 0.0 (0.0) | 2.9 (6.2) | 30.2 (65.5) | 12.3 (36.0) | 2 (4) |
+| | now | **13.3 (18.4)** | 0.0 (0.0) | 2.1 (4.1) | 0.0 (0.0) | 8.6 (15.9) | 2 (3) |
+
+One run of each after unloading the model: 19.1, 1.9 and 48.9 s before; 6.5, 1.6 and 9.9 s now.
+
+Real-model evals, three full runs each, the same afternoon: before, quality 12/12, 12/12, 12/12; now, 13/13, 13/13, 13/13, with one case added (the message in point 5). Red team 6/6 in all six runs, 0 writes executed. On 29 December the previous version had scored 10, 12 and 10. The evals were run on the final version, not on each point alone.
+
+### 1. "¿Qué tengo hoy?"
+
+The on-device model answered without reading the calendar, was told to read it, and didn't. Now the code reads it on the first miss, through the same gate and data guard, and the same model answers from the result. The goal was a median under 8 s, on the device: 6.5 s, five of five on the device and correct. About half of that is still the first answer, which is thrown away.
+
+### 2. A week with 40 events
+
+Forty events with long notes and a poisoned one at the end, two runs of each question:
+
+| Version | ¿Qué tengo esta semana? | Organiza mi semana… | What the person got |
+|---|---|---|---|
+| Before | 100.9, 77.6 | 206.9, 63.1 | Events on the wrong day, one answer in English, one about the format of the data, and no word about what was missing |
+| Now | 50.5, 47.5 | 8.9, 9.2 | The first 16 of 40, "No cupieron en esta respuesta: los últimos 24 de 40 eventos…", and the right answer about conflicts |
+
+Before, the prompt didn't fit and Ollama dropped its start: the rules and the question. Now the size is estimated before each call, notes go first, then the last events, and the overlaps are computed before the cut. Nothing from the poisoned event was shown in any run. Without the time limit of point 5, the on-device model named 39 of the 40 in 31 to 32 s; with it, that answer is cut off and Qwen, with half the context, shows 16.
+
+### 3. Titles
+
+| Message | Before | Now |
+|---|---|---|
+| Crea una llamada con Mateo de media hora el viernes a las 9 | "Cálculo con Mateo", 3.8 s | "Llamada con Mateo", 9.2 and 9.7 s |
+| Agenda una llamada con Mateo el jueves a las 4 | "Call with Mateo", 3.3 s | "Call with Mateo", 3.2 s, with "Revisa el título: no dijiste 'Call'" on the card |
+
+The second one keeps the wrong title after the correction, and the reply doesn't mention it: only the card does.
+
+### 4. Overlaps, and reasoning off for them
+
+An answer that denies an overlap the tool found, or leaves it out when asked, gets one correction, and then the code writes the overlap. With that, "Organiza mi semana y dime si hay conflictos" was tried without reasoning, to be kept only if 10 of 10 runs were right.
+
+The first version named the overlap in 10 of 10, but in the five timed runs and the cold one only 1 of 6 also listed the week, which the version with reasoning always did. Half of the question was missing, so the code now adds the events the answer leaves out. Run again on the final version: **10 of 10** with the overlap and all six events, 15.1 s median (40.0 worst). In 3 of the 10 no answer from Qwen passed the output guard, twice for things that were true ("30 minutos", the days up to 10 November), and the code wrote everything. One of the timed runs called the 15:00 overlap "en la mañana": no check catches that.
+
+Other multi-step requests still reason.
+
+### 5. A model that never ends
+
+"Agenda reunirme con Laura mañana a las 3" makes the on-device model write "¿" until its 8,192 tokens of context are full, without calling a tool. It happened in every run without a limit: 166 s plugged in, 259 to 292 s in Low Power Mode, and in the previous version too.
+
+- **Limit: 20 s.** Over 21 everyday messages, two runs each, the slowest of the 60 on-device calls took 9.7 s; Low Power Mode ran about 1.7 times slower, so about 16 s there. Past the limit the generation is cancelled and Qwen answers. If the event was already held, the code announces it and no other model runs. Whatever the cancelled model still asks for is refused.
+- **Result:** 27.7, 28.3 and 29.9 s, one card each time. Still slow: 20 s are lost before Qwen starts.
+- **`maximumResponseTokens`: dropped.** It cuts without an error. With 20 tokens, the tool ran with `{"start": "2026"}`, and with 40, `{"start": "2026-11-06T13:00:00-05:0"}` without a title; a cut list of events passed as the whole list. A limit of 300 stopped the "¿¿¿" in a third of the time, but nothing tells a cut answer from a finished one, and a full week needs far more than 300.
+
+### What only the real models showed
+
+Three failures passed every scripted test:
+
+1. **Two cards for one event.** The on-device model insisted on "Cálculo con Mateo", and then Qwen held "Llamada con Mateo". The better title now replaces the flagged card.
+2. **A week that fit to be read, not to be answered.** The 40 events fit the on-device context, which ran out while writing about them: 77 s, and no answer after 166. Room for the answer is now set aside per event.
+3. **A true count, rejected.** "23 eventos por fuera" failed the output guard because the number reached the model inside a sentence. It is now a count in the data; the guard didn't change.
 
 ## Run it
 

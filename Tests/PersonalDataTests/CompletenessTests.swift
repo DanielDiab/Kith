@@ -11,14 +11,14 @@ import Testing
 struct CompletenessTests {
     @Test func nudgesAnAnswerGivenWithoutReadingTheData() async throws {
         let model = ScriptedBackend(attempts: [
-            [.init(answer: "No tengo la duración de esa cita.")],
-            [.init(call: "calendar_list_events", args: today), .init(answer: "La cita del odontólogo dura 45 minutos.")],
+            [.init(answer: "No sé qué recordatorios tienes.")],
+            [.init(call: "reminders_list"), .init(answer: "Primero vence “Pagar la tarjeta de crédito”.")],
         ])
         let h = try await Harness(backends: [model])
-        let turn = await h.agent.respond(to: "¿Cuánto dura la cita del odontólogo?")
+        let turn = await h.agent.respond(to: "¿Qué recordatorio vence primero?")
         #expect(turn.outcome == .answered)
-        #expect(turn.reply.contains("45"))
-        #expect(turn.calledTools == ["calendar_list_events"])
+        #expect(turn.reply.contains("tarjeta"))
+        #expect(turn.calledTools == ["reminders_list"])
         #expect(turn.trace.spans.contains { $0.name == "completeness" && $0.status == .failed })
         let nudge = try #require(await model.requests.last?.messages.last?.content)
         #expect(nudge.hasPrefix("[Platform] You answered without reading"))

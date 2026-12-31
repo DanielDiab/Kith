@@ -36,6 +36,14 @@ struct PendingCard: View {
         }
     }
 
+    private func symbol(_ kind: WriteNotice.Kind) -> String {
+        switch kind {
+        case .duplicate: return "doc.on.doc.fill"
+        case .title: return "character.cursor.ibeam"
+        case .overlap, .unchecked: return "calendar.badge.exclamationmark"
+        }
+    }
+
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
             Image(systemName: action.symbol)
@@ -67,7 +75,7 @@ struct PendingCard: View {
                 }
 
                 ForEach(write.notices, id: \.text) { notice in
-                    Label(notice.text, systemImage: notice.kind == .duplicate ? "doc.on.doc.fill" : "calendar.badge.exclamationmark")
+                    Label(notice.text, systemImage: symbol(notice.kind))
                         .font(.callout.weight(.medium))
                         .foregroundStyle(Color.kithAmber)
                         .fixedSize(horizontal: false, vertical: true)

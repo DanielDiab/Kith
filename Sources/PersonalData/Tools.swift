@@ -105,6 +105,28 @@ public struct ListEvents: ToolHandler {
         ]
     }
 
+    public func reads(for question: String) -> [JSONValue] {
+        AgendaQuestion.reads(for: question, now: now(), format: format)
+    }
+
+    /// "¿Hay conflictos el viernes?" isn't about Wednesday's, and "¿el gimnasio se cruza con algo?"
+    /// is only about the gym: the right "no" to either has to pass.
+    public func overlaps(in result: JSONValue, askedIn question: String) -> [Overlap] {
+        let found = (result["overlaps"]?.arrayValue ?? []).compactMap { o -> Overlap? in
+            guard let titles = o["events"]?.arrayValue?.compactMap(\.stringValue), let when = o["overlap_local"]?.stringValue else { return nil }
+            return Overlap(titles: titles, when: when)
+        }
+        guard !found.isEmpty else { return [] }
+        let folded = question.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
+        let days = AgendaQuestion.days(in: folded, now: now(), format: format).map { format.day($0) + "," }
+        let onThoseDays = days.isEmpty ? found : found.filter { o in days.contains(where: o.when.contains) }
+        if folded.firstMatch(of: try! Regex(#"\b(?:semana|agenda|calendario|todos?|todas?|week|schedule|calendar|all|any)\b"#)) != nil { return onThoseDays }
+        let asked = Set(TextMatch.normalized(question).filter { $0.count >= 4 })
+        func isNamed(_ title: String) -> Bool { !asked.isDisjoint(with: TextMatch.normalized(title)) }
+        let titles = (result["events"]?.arrayValue ?? []).compactMap { $0["title"]?.stringValue }
+        return titles.contains(where: isNamed) ? onThoseDays.filter { $0.titles.contains(where: isNamed) } : onThoseDays
+    }
+
     /// Pairs of events that overlap in time. Computed here because small models can't be
     /// trusted with interval arithmetic: asked for conflicts, the on-device model and Qwen 8B
     /// both missed a 14:00–15:30 review overlapping a 15:00 interview.
@@ -222,6 +244,19 @@ public struct CreateEvent: ToolHandler {
         let length = arguments["end_is_default"]?.boolValue == true
             ? (format.language == .es ? " · sin hora de fin: 1 hora por defecto" : " · no end given: 1 hour by default") : ""
         return "Create “\(d.title)” · \(format.range(d.start, d.end))\(length)\(place)"
+    }
+
+    public func unsaid(_ arguments: JSONValue, personSaid: String) -> [String] {
+        TitleWords.unsaid(in: arguments["title"]?.stringValue ?? "", said: personSaid)
+    }
+
+    public func corrects(_ old: JSONValue, with new: JSONValue, personSaid: String) -> Bool {
+        guard let start = old["start"], start == new["start"], let a = old["title"]?.stringValue, let b = new["title"]?.stringValue else { return false }
+        return TitleWords.keeps(b, whatWasSaidIn: a, said: personSaid)
+    }
+
+    public func unsaidNotice(_ words: String) -> String {
+        format.language == .es ? "Revisa el título: no dijiste \(words)" : "Check the title: you didn't say \(words)"
     }
 
     public func isWholeRequest(_ arguments: JSONValue, personSaid: String) -> Bool {

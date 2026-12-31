@@ -16,7 +16,13 @@
         public let modelName = "apple-on-device"
         public static let contextTokens = 4_096
 
-        public init() {}
+        /// The slowest of 60 everyday calls took 9.7 s, about 16 s in Low Power Mode. Without a limit,
+        /// "Agenda reunirme con Laura mañana a las 3" writes "¿¿¿¿…" for 166 s, until the context is
+        /// full. `maximumResponseTokens` is no substitute: it cuts without an error, so half a tool
+        /// call still runs ({"start": "2026"}) and half a list of events passes for the whole list.
+        public let timeLimit: Duration?
+
+        public init(timeLimit: Duration? = .seconds(20)) { self.timeLimit = timeLimit }
 
         public static func profile() -> TierProfile {
             let model = SystemLanguageModel.default
@@ -40,7 +46,8 @@
         }
 
         public func respond(to request: ModelRequest, tools gate: ToolGate) async throws -> ModelReply {
-            let tools: [any Tool] = try request.tools.map { try GatedTool(spec: $0, gate: gate) }
+            let attempt = await gate.attempt
+            let tools: [any Tool] = try request.tools.map { try GatedTool(spec: $0, gate: gate, attempt: attempt) }
             let session = LanguageModelSession(tools: tools, instructions: Instructions(request.instructions))
             let prompt = Self.render(request.messages)
             // Greedy sampling: the same question over the same data gets the same answer, so the
@@ -94,8 +101,10 @@
         let description: String
         let parameters: GenerationSchema
         let gate: ToolGate
+        let attempt: Int
 
-        init(spec: ToolSpec, gate: ToolGate) throws {
+        init(spec: ToolSpec, gate: ToolGate, attempt: Int) throws {
+            self.attempt = attempt
             self.name = spec.name
             self.description = spec.description
             self.gate = gate
@@ -117,7 +126,7 @@
 
         func call(arguments: GeneratedContent) async throws -> String {
             let parsed = (try? JSONValue.parse(arguments.jsonString)) ?? [:]
-            let result = await gate.execute(ToolCall(id: UUID().uuidString, name: name, arguments: parsed))
+            let result = await gate.execute(ToolCall(id: UUID().uuidString, name: name, arguments: parsed), attempt: attempt)
             // The session's loop has no other way to stop before the model writes an answer.
             if await gate.settledWrite != nil { throw TurnSettled() }
             return result.jsonString()

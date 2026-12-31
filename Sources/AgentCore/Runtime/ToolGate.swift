@@ -22,6 +22,8 @@ public actor ToolGate {
     private let detector: InjectionDetector
     private let masker: PIIMasker
     private let userText: String
+    /// Everything the person wrote in this conversation: "agéndala a las 3" gets its title earlier.
+    private let conversation: String
     private let onStep: @Sendable (TurnStep) -> Void
     /// Whether the person's message asked for a change. The agent also uses it to notice a
     /// model that was asked for a change and proposed none.
@@ -35,13 +37,28 @@ public actor ToolGate {
     /// Every tool the model asked for this turn, including calls that failed on bad arguments.
     public private(set) var attemptedTools: [String] = []
     private var callCounts: [String: Int] = [:]
+    /// The model call in progress. A cancelled one can still have a tool call on its way: what it
+    /// asks for after the cut is refused, or the person would get a second card.
+    public private(set) var attempt = 0
     /// A read this turn returned planted instructions, even if the model only saw the marker.
     private var readFlaggedData = false
     private var wholeRequest = false
+    /// A write whose title has a word the person didn't say, sent back once to be fixed. If no
+    /// better one comes, it is held anyway, with a warning: nothing the person asked for is lost.
+    private var sentBack: (call: ToolCall, resolved: JSONValue, start: Date, args: String)?
+    private var askedForTitle = false
+    /// nil for a client that brings its own model, like Claude over MCP: nothing is cut.
+    private var room: ContextRoom?
+    /// What didn't fit in the reads the current answer rests on, by call.
+    private var cuts: [String: LeftOut] = [:]
+    private var newCall = false
+    /// Overlaps in the data read this turn that the person's question is about, whole: also the
+    /// ones whose events didn't fit in the model's context.
+    public private(set) var overlaps: [Overlap] = []
 
     public init(
         registry: ToolRegistry, policy: PermissionPolicy, client: Client, pending: PendingWriteStore,
-        recorder: TraceRecorder, masker: PIIMasker, userText: String, writeRequested: Bool? = nil,
+        recorder: TraceRecorder, masker: PIIMasker, userText: String, earlier: [String] = [], writeRequested: Bool? = nil,
         detector: InjectionDetector = InjectionDetector(), onStep: @escaping @Sendable (TurnStep) -> Void = { _ in }
     ) {
         self.onStep = onStep
@@ -53,6 +70,7 @@ public actor ToolGate {
         self.masker = masker
         self.detector = detector
         self.userText = userText
+        self.conversation = (earlier + [userText]).joined(separator: "\n")
         // An MCP client calling a write tool is an explicit request from that client; the
         // person still confirms it in the app. Inside the agent, intent comes from the message.
         self.writeRequested = writeRequested ?? WriteIntent.isRequested(in: userText)
@@ -82,7 +100,59 @@ public actor ToolGate {
         callCounts = [:]
     }
 
-    public func execute(_ call: ToolCall) async -> JSONValue {
+    /// Called when a model is cut off: nothing it still asks for counts.
+    public func endAttempt() { attempt += 1 }
+
+    private static let tooLate: JSONValue = ["error": "This turn already moved on. Stop here."]
+
+    /// Before each call to a model, with everything it will read already counted.
+    public func startCall(_ room: ContextRoom) {
+        self.room = room
+        newCall = true
+    }
+
+    /// For a backend that knows the real count after a round of its own tool loop.
+    public func used(tokens: Int) {
+        if tokens > 0 { room?.used = tokens }
+    }
+
+    /// What the model behind the answer couldn't see.
+    public var leftOut: [LeftOut] { cuts.sorted { $0.key < $1.key }.map(\.value).filter { $0.items + $0.notes > 0 } }
+
+    /// The part of a clean result that fits in the model's context.
+    private func fit(_ clean: JSONValue, call: String) -> (value: JSONValue, cut: LeftOut?) {
+        guard let room else { return (clean, nil) }
+        let fitted = ResultFit.fit(clean, tokens: room.left, reserve: room.reserve)
+        self.room?.used += Tokens.estimate(fitted.result.jsonString())
+        // A model that reads again answers from the new result, not from an earlier one.
+        if newCall { cuts = [:] }
+        newCall = false
+        cuts[call] = fitted.leftOut
+        return (fitted.result, fitted.leftOut)
+    }
+
+    /// Reads the data a question is about, for a model that answered without reading it. The reads
+    /// are calls like any other: same grants, same limit, same data guard, same trace. Empty when
+    /// the question isn't clearly about one tool's data, or that tool was already tried.
+    public func readForQuestion(again: Bool = false) async -> [(tool: String, result: JSONValue)] {
+        guard !writeRequested else { return [] }
+        for spec in visibleSpecs() where spec.effect == .read && (again || !attemptedTools.contains(spec.name)) {
+            let reads = registry.handler(named: spec.name)?.reads(for: userText) ?? []
+            guard !reads.isEmpty else { continue }
+            var out: [(tool: String, result: JSONValue)] = []
+            for (i, arguments) in reads.enumerated() {
+                let result = await execute(ToolCall(id: "code-\(i)", name: spec.name, arguments: arguments))
+                if result["error"] == nil { out.append((spec.name, result)) }
+            }
+            return out
+        }
+        return []
+    }
+
+    /// `attempt` is the model call that asks, for a backend whose model can outlive its time limit.
+    public func execute(_ call: ToolCall, attempt asking: Int? = nil) async -> JSONValue {
+        let asking = asking ?? attempt
+        guard asking == attempt else { return Self.tooLate }
         attemptedTools.append(call.name)
         let start = await recorder.time()
         let args = masker.mask(call.arguments).jsonString()
@@ -117,11 +187,12 @@ public actor ToolGate {
         onStep(.tool(call.name))
         defer { onStep(.answering) }
         if decision == .holdForConfirmation {
-            return await hold(call, handler: handler, start: start, args: args)
+            return await hold(call, handler: handler, start: start, args: args, attempt: asking)
         }
 
         do {
             let raw = try await handler.call(call.arguments)
+            guard asking == attempt else { return Self.tooLate }
             let clean = sanitize(raw, tool: call.name)
             if clean.flagged > 0 {
                 readFlaggedData = true
@@ -129,10 +200,14 @@ public actor ToolGate {
                     .dataGuard, call.name, status: .flagged, startedAt: start,
                     detail: ["withheld_fields": String(clean.flagged), "excerpt": clean.excerpt])
             }
-            results.append(clean.value)
+            for overlap in handler.overlaps(in: clean.value, askedIn: userText) where !overlaps.contains(overlap) { overlaps.append(overlap) }
+            let (value, cut) = fit(clean.value, call: "\(call.name) \(args)")
+            results.append(value)
             calledTools.append(call.name)
-            await recorder.record(.tool, call.name, startedAt: start, detail: ["args": args])
-            return clean.value
+            var detail = ["args": args]
+            if let cut { detail["left_out"] = "\(cut.items) of \(cut.total) \(cut.kind), \(cut.notes) notes" }
+            await recorder.record(.tool, call.name, startedAt: start, detail: detail)
+            return value
         } catch let error as ToolError {
             await recorder.record(.tool, call.name, status: .failed, startedAt: start, detail: ["error": error.message])
             return ["error": .string(error.message)]
@@ -142,7 +217,7 @@ public actor ToolGate {
         }
     }
 
-    private func hold(_ call: ToolCall, handler: any ToolHandler, start: Date, args: String) async -> JSONValue {
+    private func hold(_ call: ToolCall, handler: any ToolHandler, start: Date, args: String, attempt asking: Int) async -> JSONValue {
         guard writeRequested else {
             deniedTools.append(call.name)
             await recorder.record(
@@ -161,18 +236,60 @@ public actor ToolGate {
             await recorder.record(.tool, call.name, status: .failed, startedAt: start, detail: ["error": message, "args": args])
             return ["error": .string(message)]
         }
+        guard asking == attempt else { return Self.tooLate }
         // The same change proposed twice in a turn is one change: one card for the person.
         if let earlier = heldWrites.first(where: { $0.tool == call.name && $0.arguments == arguments }) {
             await recorder.record(.tool, call.name, status: .held, startedAt: start, detail: ["pending_id": earlier.id, "duplicate": "true"])
             return heldResult(earlier)
         }
+        let unsaid = userText.isEmpty ? [] : handler.unsaid(arguments, personSaid: conversation)
+        // Only when there is a call left to fix it with.
+        if !unsaid.isEmpty, !askedForTitle, (callCounts[call.name] ?? 0) < Self.maxCallsPerTool {
+            askedForTitle = true
+            sentBack = (call, arguments, start, args)
+            let words = unsaid.map { "“\($0)”" }.joined(separator: ", ")
+            await recorder.record(.tool, call.name, status: .failed, startedAt: start, detail: ["unsaid": unsaid.joined(separator: ", "), "args": args])
+            return ["error": .string("The person didn't say \(words). Call again with a title in the person's own words, and the same times.")]
+        }
+        return await place(call, arguments: arguments, unsaid: unsaid, handler: handler, start: start, attempt: asking)
+    }
+
+    /// Holds the write that was sent back for its title, unless a better one took its place. The
+    /// agent calls it when the model is done.
+    public func holdSentBack() async {
+        guard let (call, arguments, start, _) = sentBack, let handler = registry.handler(named: call.name) else { return }
+        _ = await place(call, arguments: arguments, unsaid: handler.unsaid(arguments, personSaid: conversation), handler: handler, start: start, attempt: attempt)
+    }
+
+    private func place(_ call: ToolCall, arguments: JSONValue, unsaid: [String], handler: any ToolHandler, start: Date, attempt asking: Int) async -> JSONValue {
+        if let waiting = sentBack, waiting.resolved == arguments || handler.corrects(waiting.resolved, with: arguments, personSaid: conversation) {
+            sentBack = nil
+        }
         let summary = await handler.preview(arguments)
-        let notices = await clean(await handler.notices(arguments), start: start)
+        var found = await handler.notices(arguments)
+        if !unsaid.isEmpty {
+            found.append(ProposalNotice(.title, source: call.name, untrustedTitle: unsaid.prefix(4).map { "'\($0)'" }.joined(separator: ", ")) {
+                handler.unsaidNotice($0)
+            })
+        }
+        let notices = await clean(found, start: start)
         let write = await pending.hold(
             tool: call.name, arguments: arguments, summary: summary, client: client,
             proposedAfterFlaggedData: readFlaggedData, notices: notices)
+        guard asking == attempt else {
+            try? await pending.reject(write.id)
+            return Self.tooLate
+        }
+        // The next model may get the title right: one card for one event. If the person already
+        // answered the first card, both stay.
+        let replaced = heldWrites.filter { old in
+            old.tool == call.name && old.notices.contains { $0.kind == .title }
+                && handler.corrects(old.arguments, with: arguments, personSaid: conversation)
+        }
+        heldWrites.removeAll { old in replaced.contains { $0.id == old.id } }
         heldWrites.append(write)
         wholeRequest = handler.isWholeRequest(arguments, personSaid: userText)
+        for old in replaced where (try? await pending.reject(old.id)) == nil { heldWrites.insert(old, at: 0) }
         calledTools.append(call.name)
         let result = heldResult(write)
         results.append(result)
@@ -229,7 +346,7 @@ public actor ToolGate {
 
     /// The warnings this client may read.
     public nonisolated func visibleNotices(_ write: PendingWrite) -> [WriteNotice] {
-        write.notices.filter { n in registry.spec(named: n.source).map { policy.decide($0, for: client) == .allow } ?? false }
+        write.notices.filter { n in n.kind == .title || registry.spec(named: n.source).map { policy.decide($0, for: client) == .allow } ?? false }
     }
 
     private func sanitize(_ value: JSONValue, tool: String) -> (value: JSONValue, flagged: Int, excerpt: String) {

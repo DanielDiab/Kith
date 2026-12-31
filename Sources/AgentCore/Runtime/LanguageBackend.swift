@@ -4,7 +4,8 @@ public struct ModelRequest: Sendable {
     public var instructions: String
     public var messages: [ChatMessage]
     public var tools: [ToolSpec]
-    /// The router read this as a multi-step request: worth a slower model that thinks first.
+    /// The router read this as a multi-step request, and the code can't check its result: worth a
+    /// slower model that thinks first.
     public var multiStep: Bool
 
     public init(instructions: String, messages: [ChatMessage], tools: [ToolSpec], multiStep: Bool = false) {
@@ -29,6 +30,8 @@ public enum BackendError: Error, Equatable, Sendable {
     case unavailable(String)
     case contextExceeded
     case rateLimited
+    /// It passed its `timeLimit` and was cancelled.
+    case timedOut
     case failed(String)
 }
 
@@ -39,7 +42,14 @@ public enum BackendError: Error, Equatable, Sendable {
 public protocol LanguageBackend: Sendable {
     var tier: Tier { get }
     var modelName: String { get }
+    /// How long one call may take before the agent cancels it and moves on. nil for a backend that
+    /// has its own limit, like an HTTP timeout.
+    var timeLimit: Duration? { get }
     func respond(to request: ModelRequest, tools: ToolGate) async throws -> ModelReply
+}
+
+extension LanguageBackend {
+    public var timeLimit: Duration? { nil }
 }
 
 /// A backend that follows a script. It stands in for the model in tests and in the

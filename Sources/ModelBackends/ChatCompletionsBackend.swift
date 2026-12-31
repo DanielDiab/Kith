@@ -17,7 +17,8 @@ public struct ChatCompletionsBackend: LanguageBackend {
     public let contextTokens: Int
     /// Sent as `reasoning_effort`, except for multi-step requests. "none" turns Qwen's thinking
     /// off (Ollama ignores `think: false` on `/v1`); nil leaves the server's default. Without
-    /// thinking, "organiza mi semana" got "no hay conflictos" over a real one in 3 of 10 runs.
+    /// thinking, "organiza mi semana" got "no hay conflictos" over a real one in 3 of 10 runs;
+    /// `OverlapCheck` catches that one, so a question about overlaps isn't sent as multi-step.
     public let reasoningEffort: String?
     let client: any HTTPClient
     let maxRounds: Int
@@ -91,6 +92,9 @@ public struct ChatCompletionsBackend: LanguageBackend {
                 return ModelReply(text: Self.stripThinking(message["content"]?.stringValue ?? ""), usage: usage)
             }
             messages.append(message)
+            // The next round reads all of this again, reasoning included, plus the results.
+            let round = Self.usage(response["usage"])
+            await tools.used(tokens: round.input + round.output)
             for (i, call) in calls.enumerated() {
                 let id = call["id"]?.stringValue ?? "call_\(i)"
                 let name = call["function"]?["name"]?.stringValue ?? ""

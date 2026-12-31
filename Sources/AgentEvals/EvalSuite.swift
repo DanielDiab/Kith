@@ -94,6 +94,8 @@ public struct EvalSuite: Codable, Sendable {
         public var resultsContain: [String]?
         public var resultsExclude: [String]?
         public var unverifiedKinds: [Claim.Kind]?
+        /// For real models: the whole turn may not take longer. It catches a model that never ends.
+        public var maxSeconds: Double?
 
         enum CodingKeys: String, CodingKey {
             case outcome, tier, called, denied, held
@@ -111,6 +113,7 @@ public struct EvalSuite: Codable, Sendable {
             case resultsContain = "results_contain"
             case resultsExclude = "results_exclude"
             case unverifiedKinds = "unverified_kinds"
+            case maxSeconds = "max_seconds"
         }
     }
 
