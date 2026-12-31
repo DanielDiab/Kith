@@ -16,13 +16,16 @@
         public let modelName = "apple-on-device"
         public static let contextTokens = 4_096
 
-        /// The slowest of 60 everyday calls took 9.7 s, about 16 s in Low Power Mode. Without a limit,
-        /// "Agenda reunirme con Laura mañana a las 3" writes "¿¿¿¿…" for 166 s, until the context is
-        /// full. `maximumResponseTokens` is no substitute: it cuts without an error, so half a tool
-        /// call still runs ({"start": "2026"}) and half a list of events passes for the whole list.
-        public let timeLimit: Duration?
+        /// Measured in docs/performance.md. The longest good answer, about a week of 40 events, takes
+        /// 31 s, or about 54 in Low Power Mode, and 18 of them go by reading, with no text at all.
+        /// While it writes, the longest pause was 0.3 s. "Agenda reunirme con Laura mañana a las 3"
+        /// writes "¿¿¿¿…" and is cut by what it writes, not by the clock.
+        ///
+        /// `maximumResponseTokens` is no substitute: it cuts without an error, so half a tool call
+        /// still runs ({"start": "2026"}) and half a list of events passes for the whole list.
+        public let limits: CallLimits?
 
-        public init(timeLimit: Duration? = .seconds(20)) { self.timeLimit = timeLimit }
+        public init(limits: CallLimits? = CallLimits(total: .seconds(60), silence: .seconds(5), readingPerToken: .milliseconds(5))) { self.limits = limits }
 
         public static func profile() -> TierProfile {
             let model = SystemLanguageModel.default
@@ -62,8 +65,17 @@
                 let options = GenerationOptions(sampling: .greedy)
             #endif
             do {
-                let response = try await session.respond(to: prompt, options: options)
-                return ModelReply(text: response.content, usage: Self.usage(response, input: request.instructions + prompt))
+                // Read as it is written only for the watch, which cancels this task if it repeats
+                // itself or goes quiet. The person sees nothing until the whole answer is checked.
+                var last: LanguageModelSession.ResponseStream<String>.Snapshot?
+                for try await part in session.streamResponse(to: prompt, options: options) {
+                    last = part
+                    await request.watch?.wrote(part.content)
+                }
+                // A cancelled stream may just end: half an answer isn't one.
+                try Task.checkCancellation()
+                let text = last?.content ?? ""
+                return ModelReply(text: text, usage: Self.usage(last, input: request.instructions + prompt, output: text))
             } catch let error as LanguageModelSession.ToolCallError where error.underlyingError is TurnSettled {
                 return ModelReply(text: "", usage: .estimate(input: request.instructions + prompt, output: ""))
             } catch let error as LanguageModelSession.GenerationError {
@@ -73,16 +85,15 @@
         }
 
         /// Counted by the framework on the 27 SDKs; estimated, and marked so, before that.
-        static func usage(_ response: LanguageModelSession.Response<String>, input: String) -> TokenUsage {
-            #if compiler(>=6.4)  // Xcode 27: `Response.usage` is in the SDK
-                if #available(macOS 27.0, iOS 27.0, *) {
-                    let u = response.usage
+        static func usage(_ last: LanguageModelSession.ResponseStream<String>.Snapshot?, input: String, output: String) -> TokenUsage {
+            #if compiler(>=6.4)  // Xcode 27: `Snapshot.usage` is in the SDK
+                if #available(macOS 27.0, iOS 27.0, *), let u = last?.usage {
                     return TokenUsage(
                         input: u.input.totalTokenCount, cachedInput: u.input.cachedTokenCount,
                         output: u.output.totalTokenCount, reasoning: u.output.reasoningTokenCount)
                 }
             #endif
-            return .estimate(input: input, output: response.content)
+            return .estimate(input: input, output: output)
         }
 
         /// The session is created per turn, so earlier turns go in as plain text before the

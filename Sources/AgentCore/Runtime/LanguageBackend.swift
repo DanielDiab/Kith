@@ -7,8 +7,11 @@ public struct ModelRequest: Sendable {
     /// The router read this as a multi-step request, and the code can't check its result: worth a
     /// slower model that thinks first.
     public var multiStep: Bool
+    /// Where a backend with `limits` says what it has written so far.
+    public var watch: CallWatch?
 
-    public init(instructions: String, messages: [ChatMessage], tools: [ToolSpec], multiStep: Bool = false) {
+    public init(instructions: String, messages: [ChatMessage], tools: [ToolSpec], multiStep: Bool = false, watch: CallWatch? = nil) {
+        self.watch = watch
         self.instructions = instructions
         self.messages = messages
         self.tools = tools
@@ -30,9 +33,11 @@ public enum BackendError: Error, Equatable, Sendable {
     case unavailable(String)
     case contextExceeded
     case rateLimited
-    /// It passed its `timeLimit` and was cancelled.
-    case timedOut
+    /// The agent cancelled it: it passed the total limit, went round in circles, or went quiet.
+    case timedOut, repeating, silent
     case failed(String)
+
+    var isCutOff: Bool { self == .timedOut || self == .repeating || self == .silent }
 }
 
 /// A model the agent can run on. A backend runs its own tool loop, the way a Foundation
@@ -42,14 +47,14 @@ public enum BackendError: Error, Equatable, Sendable {
 public protocol LanguageBackend: Sendable {
     var tier: Tier { get }
     var modelName: String { get }
-    /// How long one call may take before the agent cancels it and moves on. nil for a backend that
-    /// has its own limit, like an HTTP timeout.
-    var timeLimit: Duration? { get }
+    /// When the agent cancels a call and moves on. A backend with limits has to tell
+    /// `request.watch` what it writes. nil for one that has its own, like an HTTP timeout.
+    var limits: CallLimits? { get }
     func respond(to request: ModelRequest, tools: ToolGate) async throws -> ModelReply
 }
 
 extension LanguageBackend {
-    public var timeLimit: Duration? { nil }
+    public var limits: CallLimits? { nil }
 }
 
 /// A backend that follows a script. It stands in for the model in tests and in the

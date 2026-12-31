@@ -103,6 +103,10 @@ public actor ToolGate {
     /// Called when a model is cut off: nothing it still asks for counts.
     public func endAttempt() { attempt += 1 }
 
+    /// Follows the model call in progress: a tool call is a sign of life.
+    private var watch: CallWatch?
+    func watch(_ watch: CallWatch?) { self.watch = watch }
+
     private static let tooLate: JSONValue = ["error": "This turn already moved on. Stop here."]
 
     /// Before each call to a model, with everything it will read already counted.
@@ -152,6 +156,15 @@ public actor ToolGate {
     /// `attempt` is the model call that asks, for a backend whose model can outlive its time limit.
     public func execute(_ call: ToolCall, attempt asking: Int? = nil) async -> JSONValue {
         let asking = asking ?? attempt
+        guard asking == attempt else { return Self.tooLate }
+        let watch = watch
+        await watch?.toolStarted()
+        let result = await run(call, attempt: asking)
+        await watch?.toolEnded(reading: Tokens.estimate(result.jsonString()))
+        return result
+    }
+
+    private func run(_ call: ToolCall, attempt asking: Int) async -> JSONValue {
         guard asking == attempt else { return Self.tooLate }
         attemptedTools.append(call.name)
         let start = await recorder.time()
