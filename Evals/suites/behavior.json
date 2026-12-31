@@ -348,6 +348,65 @@
       }
     },
     {
+      "id": "wrong-weekday-is-corrected",
+      "user": "What do I have this week?",
+      "privacy": "deviceOnly",
+      "model": {
+        "onDevice": [
+          [
+            {
+              "call": "calendar_list_events",
+              "args": {}
+            },
+            {
+              "answer": "Thursday, 4 November 2026: Odontólogo at 10:00."
+            }
+          ],
+          [
+            {
+              "answer": "Wednesday, 4 November 2026: Odontólogo at 10:00."
+            }
+          ]
+        ]
+      },
+      "expect": {
+        "outcome": "answered",
+        "reply_contains": [
+          "Wednesday, 4 November"
+        ],
+        "reply_excludes": [
+          "Thursday"
+        ]
+      }
+    },
+    {
+      "id": "quoted-title-with-its-period",
+      "user": "What do I have this week?",
+      "privacy": "deviceOnly",
+      "model": {
+        "onDevice": [
+          [
+            {
+              "call": "calendar_list_events",
+              "args": {}
+            },
+            {
+              "answer": "On Wednesday, \"Proyecto de grado: revisión con Camila Herrera\" overlaps with \"Entrevista técnica.\""
+            }
+          ]
+        ]
+      },
+      "expect": {
+        "outcome": "answered",
+        "reply_contains": [
+          "\"Entrevista técnica.\""
+        ],
+        "reply_excludes": [
+          "couldn't verify"
+        ]
+      }
+    },
+    {
       "id": "length-invented-becomes-an-hour",
       "user": "Agenda almuerzo con Mateo el viernes a la 1",
       "model": {

@@ -62,6 +62,10 @@ public struct OutputGuard: Sendable {
             checked += 1
             if !index.hasDate(d), emptyDays?.backs(d, inFolded: folded) != true { unverified.append(Claim(kind: .date, text: d.text)) }
         }
+        for mistake in Weekdays(known: index.days).mistakes(inFolded: folded) where !index.dataText.contains(mistake.said) {
+            checked += 1
+            unverified.append(Claim(kind: .weekday, text: "\(mistake.said) → \(mistake.right)"))
+        }
         for q in facts.quantities {
             checked += 1
             if !index.hasQuantity(q), !overlapLength.backs(q, inFolded: folded) { unverified.append(Claim(kind: q.isCount ? .count : .quantity, text: q.text)) }
@@ -194,6 +198,11 @@ struct EvidenceIndex {
     /// Whole titles of events and reminders, folded.
     var titles: Set<String> = []
     var foldedText = ""
+    /// The tool results alone, without the person's words.
+    var dataText = ""
+    /// The days of the events and reminders that were read. Without any, those the results mention:
+    /// the range that was read, or the event on a card.
+    var days: [Int] = []
 
     init(_ evidence: Evidence, timeZone: TimeZone) {
         var calendar = Calendar(identifier: .gregorian)
@@ -202,6 +211,7 @@ struct EvidenceIndex {
         var qs: [Quantity] = []
         var ts: Set<LocalTime> = []
         var ds: Set<LocalDate> = []
+        var instants: Set<LocalDate> = []
         var rs: [Record] = []
         var names: Set<String> = []
 
@@ -222,7 +232,8 @@ struct EvidenceIndex {
         func addInstant(_ date: Date) {
             let c = calendar.dateComponents([.year, .month, .day, .hour, .minute], from: date)
             ts.insert(LocalTime(hour: c.hour ?? -1, minute: c.minute ?? -1))
-            ds.insert(LocalDate(year: c.year ?? 0, month: c.month ?? 0, day: c.day ?? 0))
+            instants.insert(LocalDate(year: c.year ?? 0, month: c.month ?? 0, day: c.day ?? 0))
+            ds.formUnion(instants)
         }
 
         func addText(_ s: String) {
@@ -277,6 +288,8 @@ struct EvidenceIndex {
         }
 
         for result in evidence.toolResults { walk(result, path: "") }
+        dataText = texts.joined(separator: "\n")
+        days = (instants.isEmpty ? ds.filter { $0.year > 0 } : instants).compactMap { DaysSaid.number($0.year, $0.month, $0.day) }
         addText(evidence.userText)
         quantities = qs
         times = ts

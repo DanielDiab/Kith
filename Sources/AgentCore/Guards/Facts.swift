@@ -72,6 +72,8 @@ public struct Claim: Codable, Sendable, Equatable {
         /// A name said with the time of an item it doesn't belong to ("the 10:00 dentist, with
         /// Camila" when Camila is on the 14:00 review).
         case quantity, count, time, date, name, quotedTitle, writeWithoutAction, pairing
+        /// A date said with another day of the week. The text ends in the right one, for the correction.
+        case weekday
     }
 
     public var kind: Kind
