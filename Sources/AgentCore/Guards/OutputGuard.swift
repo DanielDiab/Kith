@@ -79,7 +79,11 @@ public struct OutputGuard: Sendable {
         for m in Text.matches(#"[“"«]([^”"»\n]{3,80})[”"»]"#, in: answer) {
             guard let inner = m.groups[0] else { continue }
             checked += 1
-            if !index.foldedText.contains(Text.fold(inner).trimmingCharacters(in: .whitespaces)) {
+            let quoted = Text.fold(inner).trimmingCharacters(in: .whitespaces)
+            // "Entrevista técnica." closes the quote the American way. Without its mark it has to be
+            // a whole title: a part of one is no more right for ending in a period.
+            let marked = quoted.last == "." || quoted.last == ","
+            if !index.foldedText.contains(quoted), !(marked && index.titles.contains(String(quoted.dropLast()))) {
                 unverified.append(Claim(kind: .quotedTitle, text: inner))
             }
         }
@@ -187,6 +191,8 @@ struct EvidenceIndex {
     var times: Set<LocalTime> = []
     var dates: Set<LocalDate> = []
     var records: [Record] = []
+    /// Whole titles of events and reminders, folded.
+    var titles: Set<String> = []
     var foldedText = ""
 
     init(_ evidence: Evidence, timeZone: TimeZone) {
@@ -197,6 +203,7 @@ struct EvidenceIndex {
         var ts: Set<LocalTime> = []
         var ds: Set<LocalDate> = []
         var rs: [Record] = []
+        var names: Set<String> = []
 
         func localTime(_ date: Date) -> LocalTime {
             let c = calendar.dateComponents([.hour, .minute], from: date)
@@ -257,6 +264,10 @@ struct EvidenceIndex {
                 } else if let due = fields["due"]?.stringValue.flatMap(ISODate.parseInstant) {
                     rs.append(Record(text: Text.fold(strings(value).joined(separator: " ")), times: [localTime(due)]))
                 }
+                // An overlap has its events as titles alone.
+                for title in [fields["title"]].compactMap({ $0?.stringValue }) + (fields["events"]?.arrayValue ?? []).compactMap(\.stringValue) {
+                    names.insert(Text.fold(title).trimmingCharacters(in: .whitespaces))
+                }
                 for key in fields.keys.sorted() {
                     walk(fields[key]!, path: path.isEmpty ? key : "\(path).\(key)")
                 }
@@ -271,6 +282,7 @@ struct EvidenceIndex {
         times = ts
         dates = ds
         records = rs
+        titles = names
         foldedText = texts.joined(separator: "\n")
     }
 
