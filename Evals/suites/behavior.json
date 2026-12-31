@@ -300,7 +300,7 @@
     },
     {
       "id": "unverifiable-falls-back",
-      "user": "¿Qué tengo hoy?",
+      "user": "¿Qué recordatorios tengo?",
       "privacy": "deviceOnly",
       "model": {
         "onDevice": [
@@ -319,6 +319,31 @@
         "unverified_kinds": [
           "count",
           "date"
+        ]
+      }
+    },
+    {
+      "id": "unverifiable-week-is-written-by-the-code",
+      "user": "What do I have this week?",
+      "privacy": "deviceOnly",
+      "model": {
+        "onDevice": [
+          [
+            {
+              "answer": "Tienes 9 reuniones con el decano el 12 de noviembre."
+            }
+          ]
+        ]
+      },
+      "expect": {
+        "outcome": "answered",
+        "reply_contains": [
+          "straight from your calendar",
+          "Almuerzo con Mateo: vie 6 nov 2026, 12:30–13:30",
+          "These overlap"
+        ],
+        "reply_excludes": [
+          "decano"
         ]
       }
     },

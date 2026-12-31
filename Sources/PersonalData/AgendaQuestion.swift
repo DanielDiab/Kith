@@ -30,6 +30,22 @@ enum AgendaQuestion {
         return [["from": .string(format.isoDay(first)), "to": .string(format.isoDay(last))]]
     }
 
+    /// The hour or the length of one event: a list answers if that event is in it.
+    static let aboutOne = #"\b(?:a\s+que\s+hora|what\s+time|cuando\s+(?:es|son|tengo)|when\s+(?:is|are|do)|cuanto\s+dura|how\s+long)\b"#
+    /// What a list of titles and hours doesn't say.
+    static let notInAList = #"\b(?:quien(?:es)?|whom?|donde|where|lugar|place|direccion|address|notas?|notes?|por\s+que|why|clima|weather|deberia\w*|should"#
+        + #"|(?:recom|aconsej|suger|sugier|suggest|escrib|redact|traduc|translat|expli|expla|compar)\w*|write|draft)\b"#
+
+    /// Whether the events, listed with their hours, answer the message. Used when no model's answer
+    /// passed the checks. `reads` is wider: there a model still answers.
+    static func isAnsweredByAList(_ message: String, titles: [String]) -> Bool {
+        let text = message.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
+        guard text.firstMatch(of: try! Regex(notInAList)) == nil else { return false }
+        if text.replacing(try! Regex(aboutOne), with: { _ in " " }).firstMatch(of: try! Regex(calendar)) != nil { return true }
+        let said = Set(TextMatch.normalized(message).filter { $0.count >= 4 })
+        return text.firstMatch(of: try! Regex(aboutOne)) != nil && titles.contains { !said.isDisjoint(with: TextMatch.normalized($0)) }
+    }
+
     /// Local midnights, in order. A date wins over a weekday: "el viernes 13" isn't this Friday.
     static func days(in folded: String, now: Date, format: LocalFormat) -> [Date] {
         let today = format.startOfDay(now)

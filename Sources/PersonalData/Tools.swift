@@ -109,6 +109,10 @@ public struct ListEvents: ToolHandler {
         AgendaQuestion.reads(for: question, now: now(), format: format)
     }
 
+    public func answers(_ question: String, results: [JSONValue]) -> Bool {
+        AgendaQuestion.isAnsweredByAList(question, titles: results.flatMap { $0["events"]?.arrayValue ?? [] }.compactMap { $0["title"]?.stringValue })
+    }
+
     /// "¿Hay conflictos el viernes?" isn't about Wednesday's, and "¿el gimnasio se cruza con algo?"
     /// is only about the gym: the right "no" to either has to pass.
     public func overlaps(in result: JSONValue, askedIn question: String) -> [Overlap] {

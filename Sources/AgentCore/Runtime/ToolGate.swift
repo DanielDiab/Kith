@@ -153,6 +153,22 @@ public actor ToolGate {
         return []
     }
 
+    /// What the person asked for, read by the code for the code to write, when no model's answer could
+    /// be verified: a model may have read another day, or only what fits in its context. The grants
+    /// and the data guard are the same; nothing is cut, because no model reads it. nil when a list of
+    /// that data wouldn't answer the question, or it couldn't be read whole.
+    public func readForThePerson() async -> [JSONValue]? {
+        let before = (room, cuts)
+        (room, cuts, callCounts) = (nil, [:], [:])
+        let read = await readForQuestion(again: true)
+        if let tool = read.first?.tool, let handler = registry.handler(named: tool), read.count == handler.reads(for: userText).count,
+           handler.answers(userText, results: read.map(\.result)) {
+            return read.map(\.result)
+        }
+        (room, cuts) = before
+        return nil
+    }
+
     /// `attempt` is the model call that asks, for a backend whose model can outlive its time limit.
     public func execute(_ call: ToolCall, attempt asking: Int? = nil) async -> JSONValue {
         let asking = asking ?? attempt

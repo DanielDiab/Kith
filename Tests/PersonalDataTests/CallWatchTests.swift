@@ -179,7 +179,8 @@ struct CallWatchTests {
     @Test func withNoOtherModelThePersonGetsAnAnswer() async throws {
         let endless = EndlessBackend(writes: "¿")
         let h = try await Harness(backends: [endless], privacy: .deviceOnly)
-        #expect(await h.agent.respond(to: "¿Qué tengo hoy?").outcome == .failedSafe)
+        let turn = await h.agent.respond(to: "¿Qué tengo hoy?")
+        #expect(turn.outcome == .answered && turn.reply.contains("Odontólogo: mié 4 nov 2026, 10:00–10:45"), "\(turn.reply)")
         _ = await endless.release()
     }
 

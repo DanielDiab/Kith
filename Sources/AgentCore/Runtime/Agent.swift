@@ -323,9 +323,13 @@ public actor Agent {
             return await finish(unfinished, held.isEmpty ? .answered : .awaitingConfirmation, gate: gate)
         }
         // No answer passed, but what the person asked about is in the data, and that needs no model.
+        if let read = await gate.readForThePerson() {
+            await recorder.record(.outputGuard, Self.calendarByCode, startedAt: await recorder.time(), detail: ["events": String(Agenda.events(in: read).count)])
+            return await finish(Replies.fromTheCalendar(read, overlaps: await gate.overlaps, asked: asksForOverlaps, spanish), .answered, gate: gate)
+        }
         if asksForOverlaps, case let found = await gate.overlaps, !found.isEmpty {
             await overlapsByCode()
-            return await finish(Replies.fromTheCalendar(await gate.results, overlaps: found, spanish), .answered, gate: gate)
+            return await finish(Replies.fromTheCalendar(await gate.results, overlaps: found, asked: true, spanish), .answered, gate: gate)
         }
         return await finish(Replies.safeFallback(spanish), .failedSafe, gate: gate, unverified: lastUnverified)
     }
@@ -350,6 +354,8 @@ public actor Agent {
     /// The span of an answer whose overlaps the code wrote.
     public static let overlapsByCode = "overlaps written by code"
     static let agendaByCode = "events written by the code"
+    /// The span of an answer that is the calendar itself, because no model's could be verified.
+    public static let calendarByCode = "calendar written by code"
 
     /// Events the person hasn't confirmed yet, from this turn or an earlier one.
     private func waitingEvents(gate: ToolGate) async -> [PendingWrite] {
@@ -574,10 +580,14 @@ enum Replies {
 
     /// Written by the code when no model gave an answer that could be verified: the events as the
     /// model got them, after the data guard, and the overlaps.
-    static func fromTheCalendar(_ results: [JSONValue], overlaps found: [Overlap], _ es: Bool) -> String {
-        let lines = Agenda.events(in: results).map { $0.line("") }
+    static func fromTheCalendar(_ results: [JSONValue], overlaps found: [Overlap], asked: Bool, _ es: Bool) -> String {
         let intro = es ? "No pude verificar la respuesta del modelo, así que esto sale directo de tu calendario:" : "I couldn't verify the model's answer, so this comes straight from your calendar:"
-        return ([intro] + lines).joined(separator: "\n") + "\n\n" + overlaps(found, es)
+        let lines = Agenda.events(in: results).map { $0.line("") }
+        guard !lines.isEmpty else { return intro + (es ? " no hay eventos en esas fechas." : " there are no events on those dates.") }
+        let list = ([intro] + lines).joined(separator: "\n")
+        if !found.isEmpty { return list + "\n\n" + overlaps(found, es) }
+        let none = asked && results.allSatisfy { $0["overlaps"]?.arrayValue?.isEmpty == true }
+        return list + (none ? "\n\n" + (es ? "Ninguno se cruza con otro." : "None of them overlap.") : "")
     }
 
     /// Written by the code under an answer that left events out when the person asked for their week.
