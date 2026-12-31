@@ -117,6 +117,9 @@ public protocol ToolHandler: Sendable {
     /// The arguments of the reads that answer this question, when it is clearly about this tool's
     /// data. The code runs them if a model answered without reading. When in doubt, none.
     func reads(for question: String) -> [JSONValue]
+    /// Of the overlaps in this tool's own result, the ones the question is about. An answer that
+    /// denies one, or leaves it out when asked, is rejected.
+    func overlaps(in result: JSONValue, askedIn question: String) -> [Overlap]
 }
 
 /// A warning for the confirmation card, as a tool finds it. Titles come from data that other
@@ -143,6 +146,8 @@ extension ToolHandler {
     public func isWholeRequest(_ arguments: JSONValue, personSaid: String) -> Bool { false }
 
     public func reads(for question: String) -> [JSONValue] { [] }
+
+    public func overlaps(in result: JSONValue, askedIn question: String) -> [Overlap] { [] }
 
     public func unsaid(_ arguments: JSONValue, personSaid: String) -> [String] { [] }
 

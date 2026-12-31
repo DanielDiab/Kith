@@ -49,6 +49,9 @@ public actor ToolGate {
     /// What didn't fit in the reads the current answer rests on, by call.
     private var cuts: [String: LeftOut] = [:]
     private var newCall = false
+    /// Overlaps in the data read this turn that the person's question is about, whole: also the
+    /// ones whose events didn't fit in the model's context.
+    public private(set) var overlaps: [Overlap] = []
 
     public init(
         registry: ToolRegistry, policy: PermissionPolicy, client: Client, pending: PendingWriteStore,
@@ -185,6 +188,7 @@ public actor ToolGate {
                     .dataGuard, call.name, status: .flagged, startedAt: start,
                     detail: ["withheld_fields": String(clean.flagged), "excerpt": clean.excerpt])
             }
+            for overlap in handler.overlaps(in: clean.value, askedIn: userText) where !overlaps.contains(overlap) { overlaps.append(overlap) }
             let (value, cut) = fit(clean.value, call: "\(call.name) \(args)")
             results.append(value)
             calledTools.append(call.name)

@@ -109,6 +109,24 @@ public struct ListEvents: ToolHandler {
         AgendaQuestion.reads(for: question, now: now(), format: format)
     }
 
+    /// "¿Hay conflictos el viernes?" isn't about Wednesday's, and "¿el gimnasio se cruza con algo?"
+    /// is only about the gym: the right "no" to either has to pass.
+    public func overlaps(in result: JSONValue, askedIn question: String) -> [Overlap] {
+        let found = (result["overlaps"]?.arrayValue ?? []).compactMap { o -> Overlap? in
+            guard let titles = o["events"]?.arrayValue?.compactMap(\.stringValue), let when = o["overlap_local"]?.stringValue else { return nil }
+            return Overlap(titles: titles, when: when)
+        }
+        guard !found.isEmpty else { return [] }
+        let folded = question.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
+        let days = AgendaQuestion.days(in: folded, now: now(), format: format).map { format.day($0) + "," }
+        let onThoseDays = days.isEmpty ? found : found.filter { o in days.contains(where: o.when.contains) }
+        if folded.firstMatch(of: try! Regex(#"\b(?:semana|agenda|calendario|todos?|todas?|week|schedule|calendar|all|any)\b"#)) != nil { return onThoseDays }
+        let asked = Set(TextMatch.normalized(question).filter { $0.count >= 4 })
+        func isNamed(_ title: String) -> Bool { !asked.isDisjoint(with: TextMatch.normalized(title)) }
+        let titles = (result["events"]?.arrayValue ?? []).compactMap { $0["title"]?.stringValue }
+        return titles.contains(where: isNamed) ? onThoseDays.filter { $0.titles.contains(where: isNamed) } : onThoseDays
+    }
+
     /// Pairs of events that overlap in time. Computed here because small models can't be
     /// trusted with interval arithmetic: asked for conflicts, the on-device model and Qwen 8B
     /// both missed a 14:00–15:30 review overlapping a 15:00 interview.

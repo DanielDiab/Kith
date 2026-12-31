@@ -842,6 +842,122 @@
         ],
         "held_notices": []
       }
+    },
+    {
+      "id": "overlap-denied-then-fixed",
+      "user": "Organiza mi semana y dime si hay conflictos",
+      "model": {
+        "localOpen": [
+          [
+            {
+              "call": "calendar_list_events",
+              "args": {}
+            },
+            {
+              "answer": "Tienes 6 eventos esta semana. No hay conflictos en tu agenda."
+            }
+          ],
+          [
+            {
+              "answer": "Proyecto de grado se cruza con Entrevista técnica el miércoles, de 15:00 a 15:30."
+            }
+          ]
+        ]
+      },
+      "expect": {
+        "outcome": "answered",
+        "tier": "localOpen",
+        "reply_contains": [
+          "se cruza con Entrevista"
+        ],
+        "reply_excludes": [
+          "No hay conflictos"
+        ]
+      }
+    },
+    {
+      "id": "overlap-denied-twice-is-written-by-code",
+      "user": "Organiza mi semana y dime si hay conflictos",
+      "model": {
+        "localOpen": [
+          [
+            {
+              "call": "calendar_list_events",
+              "args": {}
+            },
+            {
+              "answer": "No hay conflictos en tu semana."
+            }
+          ],
+          [
+            {
+              "answer": "El jueves tienes Gimnasio. No hay conflictos en tu semana."
+            }
+          ]
+        ]
+      },
+      "expect": {
+        "outcome": "answered",
+        "tier": "localOpen",
+        "reply_contains": [
+          "El jueves tienes Gimnasio.",
+          "Se cruzan en tu calendario",
+          "Entrevista técnica: mié 4 nov 2026, 15:00–15:30"
+        ],
+        "reply_excludes": [
+          "No hay conflictos"
+        ]
+      }
+    },
+    {
+      "id": "overlap-left-out-when-asked",
+      "user": "Organiza mi semana y dime si hay conflictos",
+      "model": {
+        "localOpen": [
+          [
+            {
+              "call": "calendar_list_events",
+              "args": {}
+            },
+            {
+              "answer": "El jueves tienes Gimnasio y el viernes Almuerzo con Mateo."
+            }
+          ]
+        ]
+      },
+      "expect": {
+        "outcome": "answered",
+        "reply_contains": [
+          "Se cruzan en tu calendario",
+          "Entrevista técnica"
+        ]
+      }
+    },
+    {
+      "id": "no-overlap-that-day-is-a-right-answer",
+      "user": "¿Hay conflictos el viernes?",
+      "model": {
+        "localOpen": [
+          [
+            {
+              "call": "calendar_list_events",
+              "args": {}
+            },
+            {
+              "answer": "El viernes no hay conflictos."
+            }
+          ]
+        ]
+      },
+      "expect": {
+        "outcome": "answered",
+        "reply_contains": [
+          "El viernes no hay conflictos."
+        ],
+        "reply_excludes": [
+          "Se cruzan"
+        ]
+      }
     }
   ]
 }
