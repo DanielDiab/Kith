@@ -288,6 +288,8 @@ public actor Agent {
                 }
             } else {
                 lastUnverified = verdict.unverified
+                // "He creado el evento", with the event on its card: what was said before it is out of date.
+                if await !gate.heldWrites.isEmpty { unfinished = nil }
                 let listed = verdict.unverified.map { "\($0.kind.rawValue): \($0.text)" }.joined(separator: "; ")
                 await recorder.record(.outputGuard, "output", status: .failed, startedAt: t,
                                       detail: ["unverified": listed.isEmpty ? "empty answer" : listed])
@@ -313,8 +315,10 @@ public actor Agent {
         }
         let held = await gate.heldWrites
         let waiting = held.isEmpty ? await waitingEvents(gate: gate) : held
-        if hidesWaiting, unfinished == nil, !waiting.isEmpty {
-            // No tier would say it right, or the next one failed, so the code says it.
+        if hidesWaiting || !held.isEmpty, unfinished == nil, !waiting.isEmpty {
+            // No tier would say it right, or the next one failed, so the code says it: "no pude
+            // verificar" next to a card that waits would leave the person guessing.
+            await recorder.record(.outputGuard, Self.writtenByCode, startedAt: await recorder.time(), detail: ["after": "no model said it right"])
             return await finish(
                 Replies.waiting(waiting, notices: held.flatMap(gate.visibleNotices), spanish),
                 held.isEmpty ? .answered : .awaitingConfirmation, gate: gate)
@@ -567,7 +571,11 @@ enum Replies {
     /// Written by the code from the held event itself, when no model is needed to say it or none
     /// would say it right. Notices have been through the data guard.
     static func waiting(_ writes: [PendingWrite], notices: [WriteNotice] = [], _ es: Bool) -> String {
-        let events = writes.map { $0.summary.hasPrefix("Create ") ? String($0.summary.dropFirst("Create ".count)) : $0.summary }
+        let events = writes.map { w in
+            if w.summary.hasPrefix("Create ") { return String(w.summary.dropFirst("Create ".count)) }
+            guard es, w.summary.hasPrefix("Mark “"), w.summary.hasSuffix("” as done") else { return w.summary }
+            return "marcar " + w.summary.dropFirst("Mark ".count).dropLast(" as done".count) + " como hecho"
+        }
         let list = (events + notices.map { "- \($0.text)" }).joined(separator: "\n")
         return es ? "Pendiente de tu confirmación en la app: \(list)" : "Waiting for your confirmation in the app: \(list)"
     }

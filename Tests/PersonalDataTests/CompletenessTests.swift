@@ -73,9 +73,48 @@ struct CompletenessTests {
         ])
         let h = try await Harness(backends: [model], privacy: .deviceOnly)
         let turn = await h.agent.respond(to: "Marca como hecho el recordatorio de renovar el pasaporte")
-        #expect(turn.outcome == .failedSafe)
-        #expect(turn.unverifiedClaims.map(\.kind) == [.writeWithoutAction])
+        #expect(turn.trace.spans.contains { $0.detail["unverified"]?.contains("writeWithoutAction") == true })
+        #expect(turn.outcome == .awaitingConfirmation && turn.heldWrites.count == 1)
+        #expect(turn.reply == "Pendiente de tu confirmación en la app: marcar “Renovar pasaporte” como hecho", "\(turn.reply)")
         #expect(await h.store.writeLog.isEmpty)
+    }
+
+    private static let lunch = ScriptedBackend.Step(
+        call: "calendar_create_event", args: ["title": "Llamada con Mateo", "start": "2026-11-06T09:00:00-05:00", "end": "2026-11-06T09:30:00-05:00"])
+
+    /// The event is on its card and the model won't stop saying it created it. The person hears
+    /// about the card, never the false claim nor "no pude verificar".
+    @Test(arguments: ["He creado el evento.", "Ya quedó agendado para el viernes.", "I've added it to your calendar.", "Listo, está a las 03:17."])
+    func theCodeAnnouncesTheCardWhenTheModelInsists(claim: String) async throws {
+        for backends in [1, 2] {
+            let small = ScriptedBackend(steps: [Self.lunch, .init(answer: claim)])
+            let local = ScriptedBackend(tier: .localOpen, modelName: "qwen3:8b", steps: [Self.lunch, .init(answer: claim)])
+            let h = try await Harness(backends: Array([small, local].prefix(backends)), privacy: .ownHardware)
+            // Two things asked: with one, the code announces the card and no model gets to insist.
+            let turn = await h.agent.respond(to: "Crea una llamada con Mateo el viernes a las 9 por media hora y dime qué más tengo ese día")
+            #expect(turn.outcome == .awaitingConfirmation && turn.heldWrites.count == 1, "\(turn.reply)")
+            #expect(turn.reply.hasPrefix("Pendiente de tu confirmación en la app: “Llamada con Mateo” · vie 6 nov 2026, 09:00–09:30"), "\(turn.reply)")
+            #expect(!turn.reply.contains(claim) && turn.trace.spans.last?.name == Agent.writtenByCode)
+            #expect(await h.store.writeLog.isEmpty)
+        }
+    }
+
+    /// A question from before the event was held is out of date.
+    @Test func anEarlierQuestionDoesNotHideTheCard() async throws {
+        let small = ScriptedBackend(steps: [.init(answer: "¿A qué hora la quieres?")])
+        let local = ScriptedBackend(tier: .localOpen, modelName: "qwen3:8b", steps: [Self.lunch, .init(answer: "He creado el evento.")])
+        let h = try await Harness(backends: [small, local], privacy: .ownHardware)
+        let turn = await h.agent.respond(to: "Crea una llamada con Mateo el viernes a las 9 por media hora y dime qué más tengo ese día")
+        #expect(turn.reply.hasPrefix("Pendiente de tu confirmación"), "\(turn.reply)")
+    }
+
+    /// No card, nothing to announce: not even one that waits from an earlier message.
+    @Test func withoutACardTheClaimIsStillRefused() async throws {
+        let model = ScriptedBackend(attempts: [[Self.lunch, .init(answer: "Falta tu confirmación.")], [.init(answer: "He creado el evento.")]])
+        let h = try await Harness(backends: [model], privacy: .deviceOnly)
+        _ = await h.agent.respond(to: "Crea una llamada con Mateo el viernes a las 9 por media hora")
+        let turn = await h.agent.respond(to: "Agenda gimnasio mañana a las 7")
+        #expect(turn.outcome == .failedSafe && turn.heldWrites.isEmpty && !turn.reply.contains("Mateo"), "\(turn.reply)")
     }
 }
 
