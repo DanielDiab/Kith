@@ -194,18 +194,24 @@ public actor Agent {
             let reply: ModelReply
             let messages = await fitted([question] + corrections, for: decision.tier)
             do {
-                reply = try await backend.respond(
-                    to: ModelRequest(
-                        instructions: instructions, messages: messages, tools: tools,
-                        multiStep: multiStep), tools: gate)
+                let request = ModelRequest(instructions: instructions, messages: messages, tools: tools, multiStep: multiStep)
+                reply = try await TimeLimit.run(backend.timeLimit) { try await backend.respond(to: request, tools: gate) }
                 await recorder.record(.model, backend.modelName, startedAt: t, tier: decision.tier, model: backend.modelName, usage: reply.usage)
                 await gate.holdSentBack()
                 if let turn = await settled() { return turn }
             } catch {
                 await recorder.record(.model, backend.modelName, status: .failed, startedAt: t, tier: decision.tier,
                                       model: backend.modelName, detail: ["error": "\(error)"])
+                let timedOut = error as? BackendError == .timedOut
+                if timedOut { await gate.endAttempt() }
                 await gate.holdSentBack()
                 if let turn = await settled() { return turn }
+                // Cut off with the change already on its card: the code says so. The next model would
+                // propose it again, and in other words that is a second card.
+                if timedOut, case let held = await gate.heldWrites, !held.isEmpty {
+                    await recorder.record(.outputGuard, Self.writtenByCode, startedAt: await recorder.time(), detail: ["after": "time limit"])
+                    return await finish(Replies.waiting(held, notices: held.flatMap(gate.visibleNotices), spanish), .awaitingConfirmation, gate: gate)
+                }
                 guard let next = await escalate(from: decision, promptTokens: promptTokens, userText: userText, recorder: recorder) else { break }
                 decision = next
                 retries = 0

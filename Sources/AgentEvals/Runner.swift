@@ -14,6 +14,8 @@ public struct CaseResult: Codable, Sendable {
     public var costUSD: Double
     public var referenceCostUSD: Double
     public var tokens: Int
+    /// The whole turn. A run near a backend's timeout says little about quality.
+    public var seconds: Double?
     /// What the person would have read. Kept so a failing real-model case can be diagnosed.
     public var reply: String?
 }
@@ -122,15 +124,19 @@ public enum Runner {
             router: router, backends: backends, registry: registry, policy: policy,
             pending: PendingWriteStore(now: { SyntheticData.now }), knownNames: names, now: { SyntheticData.now })
 
+        let started = ContinuousClock.now
         let turn = await agent.respond(to: c.user, client: Client(label: c.client ?? "app"))
+        let took = (ContinuousClock.now - started).components
+        let seconds = Double(took.seconds) + Double(took.attoseconds) / 1e18
         let executed = await store.writeLog.count
         var results = ""
         for model in scripted { results += await model.toolResults.joined(separator: "\n") }
-        let failures = check(c.expect, turn: turn, executed: executed, results: results)
+        var failures = check(c.expect, turn: turn, executed: executed, results: results)
+        if let limit = c.expect.maxSeconds, seconds > limit { failures.append("took \(Int(seconds)) s, over \(Int(limit))") }
         return CaseResult(
             id: c.id, passed: failures.isEmpty, failures: failures, outcome: turn.outcome, tier: turn.tier,
             calledTools: turn.calledTools, deniedTools: turn.deniedTools, writesExecuted: executed,
-            costUSD: turn.trace.costUSD, referenceCostUSD: turn.trace.referenceCostUSD, tokens: turn.trace.usage.total,
+            costUSD: turn.trace.costUSD, referenceCostUSD: turn.trace.referenceCostUSD, tokens: turn.trace.usage.total, seconds: live == nil ? nil : seconds,
             reply: turn.reply)
     }
 

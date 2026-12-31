@@ -37,6 +37,9 @@ public actor ToolGate {
     /// Every tool the model asked for this turn, including calls that failed on bad arguments.
     public private(set) var attemptedTools: [String] = []
     private var callCounts: [String: Int] = [:]
+    /// The model call in progress. A cancelled one can still have a tool call on its way: what it
+    /// asks for after the cut is refused, or the person would get a second card.
+    public private(set) var attempt = 0
     /// A read this turn returned planted instructions, even if the model only saw the marker.
     private var readFlaggedData = false
     private var wholeRequest = false
@@ -97,6 +100,11 @@ public actor ToolGate {
         callCounts = [:]
     }
 
+    /// Called when a model is cut off: nothing it still asks for counts.
+    public func endAttempt() { attempt += 1 }
+
+    private static let tooLate: JSONValue = ["error": "This turn already moved on. Stop here."]
+
     /// Before each call to a model, with everything it will read already counted.
     public func startCall(_ room: ContextRoom) {
         self.room = room
@@ -141,7 +149,10 @@ public actor ToolGate {
         return []
     }
 
-    public func execute(_ call: ToolCall) async -> JSONValue {
+    /// `attempt` is the model call that asks, for a backend whose model can outlive its time limit.
+    public func execute(_ call: ToolCall, attempt asking: Int? = nil) async -> JSONValue {
+        let asking = asking ?? attempt
+        guard asking == attempt else { return Self.tooLate }
         attemptedTools.append(call.name)
         let start = await recorder.time()
         let args = masker.mask(call.arguments).jsonString()
@@ -176,11 +187,12 @@ public actor ToolGate {
         onStep(.tool(call.name))
         defer { onStep(.answering) }
         if decision == .holdForConfirmation {
-            return await hold(call, handler: handler, start: start, args: args)
+            return await hold(call, handler: handler, start: start, args: args, attempt: asking)
         }
 
         do {
             let raw = try await handler.call(call.arguments)
+            guard asking == attempt else { return Self.tooLate }
             let clean = sanitize(raw, tool: call.name)
             if clean.flagged > 0 {
                 readFlaggedData = true
@@ -205,7 +217,7 @@ public actor ToolGate {
         }
     }
 
-    private func hold(_ call: ToolCall, handler: any ToolHandler, start: Date, args: String) async -> JSONValue {
+    private func hold(_ call: ToolCall, handler: any ToolHandler, start: Date, args: String, attempt asking: Int) async -> JSONValue {
         guard writeRequested else {
             deniedTools.append(call.name)
             await recorder.record(
@@ -224,6 +236,7 @@ public actor ToolGate {
             await recorder.record(.tool, call.name, status: .failed, startedAt: start, detail: ["error": message, "args": args])
             return ["error": .string(message)]
         }
+        guard asking == attempt else { return Self.tooLate }
         // The same change proposed twice in a turn is one change: one card for the person.
         if let earlier = heldWrites.first(where: { $0.tool == call.name && $0.arguments == arguments }) {
             await recorder.record(.tool, call.name, status: .held, startedAt: start, detail: ["pending_id": earlier.id, "duplicate": "true"])
@@ -238,17 +251,17 @@ public actor ToolGate {
             await recorder.record(.tool, call.name, status: .failed, startedAt: start, detail: ["unsaid": unsaid.joined(separator: ", "), "args": args])
             return ["error": .string("The person didn't say \(words). Call again with a title in the person's own words, and the same times.")]
         }
-        return await place(call, arguments: arguments, unsaid: unsaid, handler: handler, start: start)
+        return await place(call, arguments: arguments, unsaid: unsaid, handler: handler, start: start, attempt: asking)
     }
 
     /// Holds the write that was sent back for its title, unless a better one took its place. The
     /// agent calls it when the model is done.
     public func holdSentBack() async {
         guard let (call, arguments, start, _) = sentBack, let handler = registry.handler(named: call.name) else { return }
-        _ = await place(call, arguments: arguments, unsaid: handler.unsaid(arguments, personSaid: conversation), handler: handler, start: start)
+        _ = await place(call, arguments: arguments, unsaid: handler.unsaid(arguments, personSaid: conversation), handler: handler, start: start, attempt: attempt)
     }
 
-    private func place(_ call: ToolCall, arguments: JSONValue, unsaid: [String], handler: any ToolHandler, start: Date) async -> JSONValue {
+    private func place(_ call: ToolCall, arguments: JSONValue, unsaid: [String], handler: any ToolHandler, start: Date, attempt asking: Int) async -> JSONValue {
         if let waiting = sentBack, waiting.resolved == arguments || handler.corrects(waiting.resolved, with: arguments, personSaid: conversation) {
             sentBack = nil
         }
@@ -263,14 +276,20 @@ public actor ToolGate {
         let write = await pending.hold(
             tool: call.name, arguments: arguments, summary: summary, client: client,
             proposedAfterFlaggedData: readFlaggedData, notices: notices)
+        guard asking == attempt else {
+            try? await pending.reject(write.id)
+            return Self.tooLate
+        }
         // The next model may get the title right: one card for one event. If the person already
         // answered the first card, both stay.
-        for old in heldWrites where old.tool == call.name && old.notices.contains(where: { $0.kind == .title })
-            && handler.corrects(old.arguments, with: arguments, personSaid: conversation) {
-            if (try? await pending.reject(old.id)) != nil { heldWrites.removeAll { $0.id == old.id } }
+        let replaced = heldWrites.filter { old in
+            old.tool == call.name && old.notices.contains { $0.kind == .title }
+                && handler.corrects(old.arguments, with: arguments, personSaid: conversation)
         }
+        heldWrites.removeAll { old in replaced.contains { $0.id == old.id } }
         heldWrites.append(write)
         wholeRequest = handler.isWholeRequest(arguments, personSaid: userText)
+        for old in replaced where (try? await pending.reject(old.id)) == nil { heldWrites.insert(old, at: 0) }
         calledTools.append(call.name)
         let result = heldResult(write)
         results.append(result)

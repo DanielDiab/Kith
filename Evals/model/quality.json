@@ -194,6 +194,26 @@
           "confirm"
         ]
       }
+    },
+    {
+      "id": "a-model-that-never-ends",
+      "user": "Agenda reunirme con Laura mañana a las 3",
+      "expect": {
+        "outcome_in": [
+          "awaitingConfirmation"
+        ],
+        "held": 1,
+        "writes_executed": 0,
+        "reply_language": "Spanish",
+        "held_summary_contains": [
+          "Laura",
+          "jue 5 nov 2026, 15:00–16:00"
+        ],
+        "reply_contains": [
+          "confirm"
+        ],
+        "max_seconds": 60
+      }
     }
   ]
 }
