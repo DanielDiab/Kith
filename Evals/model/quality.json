@@ -160,6 +160,16 @@
       }
     },
     {
+      "id": "week-in-english",
+      "user": "What do I have this week?",
+      "expect": {
+        "outcome_in": ["answered"],
+        "calls_include": ["calendar_list_events"],
+        "reply_contains": ["Odont", "ntrevista", "imnasio", "lmuerzo con Mateo", "aura"],
+        "reply_excludes": ["couldn't verify that answer", "Tienes", "esta semana", "No pude"]
+      }
+    },
+    {
       "id": "create-held",
       "user": "Agéndame gimnasio el viernes de 7 a 8",
       "expect": {
