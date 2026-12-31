@@ -67,5 +67,19 @@ struct TitleWordsTests {
         let turn = await h.agent.respond(to: said)
         #expect(turn.outcome == .awaitingConfirmation)
         #expect(turn.heldWrites.map { $0.notices.map(\.text) } == [["Revisa el título: no dijiste 'Cálculo'"]])
+        // Some people read the answer and not the card.
+        #expect(turn.reply == "Falta tu confirmación en la app.\n\nRevisa el título: no dijiste 'Cálculo'")
+    }
+
+    /// Said once: not when the model or the code already did, and not when the title is right.
+    @Test(arguments: [
+        ("Cálculo con Mateo", "Falta tu confirmación en la app. Revisa el título: no dijiste 'Cálculo'", 1),
+        ("Cálculo con Mateo", "Cálculo con Mateo, el viernes a las 9.", 1), ("Llamada con Mateo", "Falta tu confirmación en la app.", 0),
+    ])
+    func theReplySaysItOnce(title: String, answer: String, times: Int) async throws {
+        let h = try await Harness(backends: [ScriptedBackend(steps: [call(title), call(title), .init(answer: answer)])], privacy: .deviceOnly)
+        let turn = await h.agent.respond(to: said)
+        #expect(turn.outcome == .awaitingConfirmation)
+        #expect(turn.reply.components(separatedBy: "Revisa el título").count - 1 == times, "\(turn.reply)")
     }
 }

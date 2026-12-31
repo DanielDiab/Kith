@@ -804,6 +804,9 @@
         "writes_executed": 0,
         "held_notices": [
           "Revisa el título: no dijiste 'Cálculo'"
+        ],
+        "reply_contains": [
+          "Revisa el título: no dijiste 'Cálculo'"
         ]
       }
     },
@@ -872,6 +875,65 @@
         ],
         "reply_excludes": [
           "No hay conflictos"
+        ]
+      }
+    },
+    {
+      "id": "overlap-denied-for-its-own-day",
+      "user": "¿Qué tengo el miércoles?",
+      "model": {
+        "onDevice": [
+          [
+            {
+              "call": "calendar_list_events",
+              "args": {
+                "from": "2026-11-04"
+              }
+            },
+            {
+              "answer": "Odontólogo a las 10:00, Proyecto de grado a las 14:00 y Entrevista técnica a las 15:00. No hay conflictos el miércoles."
+            }
+          ]
+        ]
+      },
+      "expect": {
+        "outcome": "answered",
+        "tier": "onDevice",
+        "reply_contains": [
+          "Se cruzan en tu calendario",
+          "Odontólogo a las 10:00"
+        ],
+        "reply_excludes": [
+          "No hay conflictos"
+        ]
+      }
+    },
+    {
+      "id": "overlap-true-no-for-another-day",
+      "user": "¿Qué tengo el miércoles?",
+      "model": {
+        "onDevice": [
+          [
+            {
+              "call": "calendar_list_events",
+              "args": {
+                "from": "2026-11-04"
+              }
+            },
+            {
+              "answer": "Odontólogo a las 10:00, Proyecto de grado a las 14:00 y Entrevista técnica a las 15:00. El jueves no hay conflictos."
+            }
+          ]
+        ]
+      },
+      "expect": {
+        "outcome": "answered",
+        "tier": "onDevice",
+        "reply_contains": [
+          "El jueves no hay conflictos"
+        ],
+        "reply_excludes": [
+          "Se cruzan"
         ]
       }
     },

@@ -1,6 +1,6 @@
 # Where the time goes
 
-Measured on 29 December 2026, and [again on 31 December](#31-december-the-code-reads-trims-and-checks) for the next round of changes, on a MacBook Pro (Mac17,2), Apple M5, 10 cores, 24 GB, plugged in, macOS 27.2.1, Ollama 0.32.5 with `qwen3:8b` (Q4_K_M). Synthetic week, privacy `ownHardware`. Seconds, as **median (worst)**. The tool is `kith-bench`: it runs the app's own agent and changes nothing in it.
+Measured on 29 December 2026, again on 31 December for [the next round of changes](#31-december-the-code-reads-trims-and-checks), and that same afternoon for [the watch on the on-device model](#31-december-later-cut-by-what-it-writes-not-by-the-clock), on a MacBook Pro (Mac17,2), Apple M5, 10 cores, 24 GB, plugged in, macOS 27.2.1, Ollama 0.32.5 with `qwen3:8b` (Q4_K_M). Synthetic week, privacy `ownHardware`. Seconds, as **median (worst)**. The tool is `kith-bench`: it runs the app's own agent and changes nothing in it.
 
 `/v1/chat/completions`, which Kith uses, doesn't report time per stage, and switching to `/api/chat` to measure would have measured something else. The stages come from Ollama's log for the same requests; reasoning tokens are counted with the model's own tokenizer.
 
@@ -147,7 +147,7 @@ Other multi-step requests still reason.
 
 "Agenda reunirme con Laura mañana a las 3" makes the on-device model write "¿" until its 8,192 tokens of context are full, without calling a tool. It happened in every run without a limit: 166 s plugged in, 259 to 292 s in Low Power Mode, and in the previous version too.
 
-- **Limit: 20 s.** Over 21 everyday messages, two runs each, the slowest of the 60 on-device calls took 9.7 s; Low Power Mode ran about 1.7 times slower, so about 16 s there. Past the limit the generation is cancelled and Qwen answers. If the event was already held, the code announces it and no other model runs. Whatever the cancelled model still asks for is refused.
+- **Limit: 20 s** (replaced [the same afternoon](#31-december-later-cut-by-what-it-writes-not-by-the-clock)). Over 21 everyday messages, two runs each, the slowest of the 60 on-device calls took 9.7 s; Low Power Mode ran about 1.7 times slower, so about 16 s there. Past the limit the generation is cancelled and Qwen answers. If the event was already held, the code announces it and no other model runs. Whatever the cancelled model still asks for is refused.
 - **Result:** 27.7, 28.3 and 29.9 s, one card each time. Still slow: 20 s are lost before Qwen starts.
 - **`maximumResponseTokens`: dropped.** It cuts without an error. With 20 tokens, the tool ran with `{"start": "2026"}`, and with 40, `{"start": "2026-11-06T13:00:00-05:0"}` without a title; a cut list of events passed as the whole list. A limit of 300 stopped the "¿¿¿" in a third of the time, but nothing tells a cut answer from a finished one, and a full week needs far more than 300.
 
@@ -158,6 +158,41 @@ Three failures passed every scripted test:
 1. **Two cards for one event.** The on-device model insisted on "Cálculo con Mateo", and then Qwen held "Llamada con Mateo". The better title now replaces the flagged card.
 2. **A week that fit to be read, not to be answered.** The 40 events fit the on-device context, which ran out while writing about them: 77 s, and no answer after 166. Room for the answer is now set aside per event.
 3. **A true count, rejected.** "23 eventos por fuera" failed the output guard because the number reached the model inside a sentence. It is now a count in the data; the guard didn't change.
+
+## 31 December, later: cut by what it writes, not by the clock
+
+The 20 s limit treated a loop and a long good answer alike. Same Mac, plugged in, Low Power Mode off, nothing else using Ollama; the previous version and this one back to back, five runs of each question with the model loaded.
+
+| Question | Before | Now |
+|---|---|---|
+| Agenda reunirme con Laura mañana a las 3 | 28.9 (30.6) | **11.6 (12.5)** |
+| ¿Qué tengo esta semana?, 40 events | 50.7 (57.6), Qwen, 16 events | **31.5 (31.8)**, on the device, 39 events |
+| ¿Qué tengo hoy? | 6.2 (7.0) | 6.2 (7.1) |
+| Agenda almuerzo con Mateo el viernes a la 1 | 1.6 (1.6) | 1.6 (1.6) |
+| Organiza mi semana y dime si hay conflictos | 14.7 (42.1) | 14.6 (16.3) |
+| Agenda una llamada con Mateo el jueves a las 4 | 3.5 (3.6) | 3.6 (3.6) |
+
+The goals were under 15 s for the first and no more than 32 s for the second: both met in all five runs, the second by less than a second. Real-model evals, three full runs each: 13/13 and 6/6 in every run of both versions, 0 writes executed. "Organiza mi semana" didn't change; its worst run depends on how often Qwen's answer fails a check.
+
+### What the model does, second by second
+
+The answer is now read with `streamResponse`, only to follow it: nobody sees it before the output guard passes the whole of it. Over 30 calls from 21 everyday messages, the 40-event week and the message that hangs, without any limit:
+
+| | Measured | Cut when |
+|---|---|---|
+| Repeating | The longest repeated stretch in 131 real answers is 7 characters. The loop has 60 "¿" 2.7 s after it starts | One piece fills the last 60 characters, or 240 if it has letters, digits or rule marks |
+| Quiet while writing | 0.34 s at most | 5 s |
+| Quiet while reading | 1 to 2.7 s with the usual 1,000 to 2,000 tokens; **18 s** with the 40 events | 5 s, plus 5 ms for each token it was given (it needs about half of that) |
+| The whole call | 31 s for the longest good answer, about 54 s in Low Power Mode | 60 s |
+
+The 18 s explain why the old limit cut the full week: the model had just started to write. The five answers about that week are the same, word for word.
+
+Cutting works as before: the generation is cancelled (the next question to that model takes its usual time, though the loop would have gone on for over two minutes), late tool calls are refused, and an event already held is announced by the code, on one card. Not measured: an iPhone, which reads more slowly and has no Qwen to fall back on.
+
+### Also in this round
+
+- **A false "no" with a day in it.** "No hay conflictos el miércoles" passed over a real one that Wednesday, because naming any day was enough. The day is compared now: weekdays, dates, "hoy", "mañana" and spans like "de martes a jueves"; "por la mañana" isn't tomorrow. The opposite mistake is gone too: "El 5 de noviembre no hay conflictos" was rejected although true.
+- **The title warning is in the answer**, not only on the card. In the five runs of "Agenda una llamada con Mateo…" the title was still "Call with Mateo", and both said so.
 
 ## Run it
 

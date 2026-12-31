@@ -33,29 +33,30 @@ enum OverlapCheck {
     static let word = #"(?:conflict\w*|choca(?:n|r|ndo)?\b|choqu\w*|cruza\w*|cruces?\b|crucen\b|solap\w*|traslap\w*|superp(?:on|os|uest)\w*|coincid\w*|simultane\w*"#
         + #"|al\s+mismo\s+tiempo|a\s+la\s+misma\s+hora|overlap\w*|clash\w*|double[- ]book\w*|same\s+time)"#
     /// "No hay conflictos", "ninguno de tus eventos se cruza", "libre de conflictos", "without overlaps".
-    static let denial = #"(?:\b(?:no|ni|sin|ningun[oa]?|nada|nunca|cero|not|without|none|never|zero|\w+n't|free\s+of|free\s+from|libres?\s+de)\b|\b0\b)"#
+    static let denial = #"(?:\b(?:no|ni|sin|ningun[oa]?|nada|nunca|cero|not|nothing|without|none|never|zero|\w+n't|free\s+of|free\s+from|libres?\s+de)\b|\b0\b)"#
         + #"(?:\s+(?!pero\b|but\b|aunque\b|sino\b)[\w']+){0,7}?\s+"# + word
     /// "Conflictos: ninguno".
     static let listedNone = word + #"[^:\n]{0,30}:\s*(?:-\s*)?(?:ningun[oa]?|no|none|cero|0|sin)\b"#
-    /// "No hay otros conflictos", "el jueves no hay conflictos": can be true next to a real one.
-    static let scoped = #"\b(?:otr[oa]s?|mas|demas|resto|adicional\w*|fuera\s+de|aparte|salvo|excepto|other|else|rest|more|further|additional|except|apart|besides"#
-        + #"|lunes|martes|miercoles|jueves|viernes|sabado|domingo|manana|monday|tuesday|wednesday|thursday|friday|saturday|sunday|tomorrow)\b"#
+    /// "No hay otros conflictos", "salvo el miércoles, no hay conflictos": can be true next to a
+    /// real one. "El jueves no hay conflictos" can be too, and `DaysSaid` compares the day.
+    static let scoped = #"\b(?:otr[oa]s?|mas|demas|resto|adicional\w*|fuera\s+de|aparte|salvo|excepto|other|else|rest|more|further|additional|except|apart|besides)\b"#
 
     static func isAsked(in userText: String) -> Bool { Text.firstMatch(#"\b"# + word, in: Text.fold(userText)) != nil }
 
-    static func miss(_ reply: String, overlaps: [Overlap], asked: Bool) -> (kind: Miss, overlaps: [Overlap])? {
+    static func miss(_ reply: String, overlaps: [Overlap], asked: Bool, today: Date, timeZone: TimeZone) -> (kind: Miss, overlaps: [Overlap])? {
         guard !overlaps.isEmpty else { return nil }
-        let parts = segments(reply)
+        let parts = segments(reply, overlaps, today: today, timeZone: timeZone)
         let all = parts.map(\.folded).joined(separator: " ")
         let missing = overlaps.filter { !isTold($0, in: parts, all: all) }
-        if parts.contains(where: { $0.denies && !$0.isScoped }) { return (.denied, missing.isEmpty ? overlaps : missing) }
+        let denied = overlaps.filter { o in parts.contains { $0.denied.contains(o) } }
+        if !denied.isEmpty { return (.denied, missing.isEmpty ? denied : missing) }
         return asked && !missing.isEmpty ? (.leftOut, missing) : nil
     }
 
     /// The reply without the sentences that deny an overlap: what the code keeps when it has to
     /// write the overlaps itself. Removing a sentence can't add a fact.
-    static func withoutDenials(_ reply: String) -> String {
-        segments(reply).filter { !$0.denies || $0.isScoped }.map(\.raw).joined().trimmingCharacters(in: .whitespacesAndNewlines)
+    static func withoutDenials(_ reply: String, overlaps: [Overlap], today: Date, timeZone: TimeZone) -> String {
+        segments(reply, overlaps, today: today, timeZone: timeZone).filter(\.denied.isEmpty).map(\.raw).joined().trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     // MARK: - Reading the reply
@@ -63,14 +64,14 @@ enum OverlapCheck {
     struct Segment {
         var raw: String
         var folded: String
-        var denies: Bool
-        var isScoped: Bool
+        /// The overlaps this says don't exist.
+        var denied: [Overlap]
         /// Says that something overlaps.
         var affirms: Bool
     }
 
     /// Sentences and list lines, with their punctuation and line breaks.
-    static func segments(_ reply: String) -> [Segment] {
+    static func segments(_ reply: String, _ overlaps: [Overlap], today: Date, timeZone: TimeZone) -> [Segment] {
         var raws: [String] = []
         var rest = reply[...]
         while let end = rest.firstMatch(of: try! Regex(#"\n+|[.;!?]+(?=\s|$)"#)) {
@@ -95,8 +96,13 @@ enum OverlapCheck {
             let quiet = text.replacing(try! Regex(#"\b(?:no\s+(?:olvid\w+|pierd\w+|solo|puedo|podr\w+|es\s+el\s+unic\w+)|(?:don't|not)\s+(?:forget|only)|can't|cannot)\b"#)) { _ in " " }
             let denials = Text.matches(denial, in: quiet).map(\.range) + Text.matches(listedNone, in: quiet).map(\.range)
             let left = denials.isEmpty ? quiet : quiet.replacing(try! Regex(denial)) { _ in " " }.replacing(try! Regex(listedNone)) { _ in " " }
+            var denied: [Overlap] = []
+            if !denials.isEmpty, Text.firstMatch(scoped, in: text) == nil {
+                let said = DaysSaid(in: text, today: today, timeZone: timeZone)
+                denied = overlaps.filter(said.denies)
+            }
             return Segment(
-                raw: raw, folded: text, denies: !denials.isEmpty, isScoped: Text.firstMatch(scoped, in: text) != nil,
+                raw: raw, folded: text, denied: denied,
                 affirms: Text.firstMatch(#"\b"# + word, in: left) != nil)
         }
     }
