@@ -1,6 +1,6 @@
 # Where the time goes
 
-Measured on 29 December 2026, again on 31 December for [the next round of changes](#31-december-the-code-reads-trims-and-checks), and that same afternoon for [the watch on the on-device model](#31-december-later-cut-by-what-it-writes-not-by-the-clock), on a MacBook Pro (Mac17,2), Apple M5, 10 cores, 24 GB, plugged in, macOS 27.2.1, Ollama 0.32.5 with `qwen3:8b` (Q4_K_M). Synthetic week, privacy `ownHardware`. Seconds, as **median (worst)**. The tool is `kith-bench`: it runs the app's own agent and changes nothing in it.
+Measured on 29 December 2026, again on 31 December for [the next round of changes](#31-december-the-code-reads-trims-and-checks), and that same afternoon for [the watch on the on-device model](#31-december-later-cut-by-what-it-writes-not-by-the-clock) and [the answers nobody could verify](#31-december-last-the-answers-nobody-could-verify), on a MacBook Pro (Mac17,2), Apple M5, 10 cores, 24 GB, plugged in, macOS 27.2.1, Ollama 0.32.5 with `qwen3:8b` (Q4_K_M). Synthetic week, privacy `ownHardware`. Seconds, as **median (worst)**. The tool is `kith-bench`: it runs the app's own agent and changes nothing in it.
 
 `/v1/chat/completions`, which Kith uses, doesn't report time per stage, and switching to `/api/chat` to measure would have measured something else. The stages come from Ollama's log for the same requests; reasoning tokens are counted with the model's own tokenizer.
 
@@ -193,6 +193,30 @@ Cutting works as before: the generation is cancelled (the next question to that 
 
 - **A false "no" with a day in it.** "No hay conflictos el miércoles" passed over a real one that Wednesday, because naming any day was enough. The day is compared now: weekdays, dates, "hoy", "mañana" and spans like "de martes a jueves"; "por la mañana" isn't tomorrow. The opposite mistake is gone too: "El 5 de noviembre no hay conflictos" was rejected although true.
 - **The title warning is in the answer**, not only on the card. In the five runs of "Agenda una llamada con Mateo…" the title was still "Call with Mateo", and both said so.
+
+## 31 December, last: the answers nobody could verify
+
+"What do I have this week?" sometimes ended in "I couldn't verify that answer", with the whole week already read. Same Mac, plugged in, Low Power Mode off; the previous version and this one back to back, ten runs of each question with the model loaded.
+
+| Question | Before | Now |
+|---|---|---|
+| What do I have this week? | 33.3 (48.2), **4 of 10 without an answer** | 31.5 (33.9), **0 of 10** |
+| ¿Qué tengo esta semana? | 9.8 (10.0), 0 of 10 | 9.9 (10.2), 0 of 10 |
+
+Real-model evals, three full runs each, with that question added: before, 14/14, 13/14 and 14/14, and the miss is that question; now, 14/14 in all three. Red team 6/6 in all six runs, 0 writes executed.
+
+**The ten runs flatter this version.** All four failures before had one cause: Qwen wrote `"Entrevista técnica."` with the period inside the quotes, and the output guard found no such title. That check didn't change, and in these ten runs Qwen happened not to write it. What prevents the failure is that the code now writes the calendar when no answer passes. With the real models that happened once in 13 (the third eval run, 46.8 s), and the answer had the six events and the overlap. So a slow answer that starts with "I couldn't verify the model's answer, so this comes straight from your calendar" is still possible, and an empty one isn't, for this question.
+
+### What changed
+
+- **The calendar, written by the code.** Only for a question that a list of events answers: not "¿con quién almuerzo el viernes?", nor a change. The code reads again the days the question names, because the model may have read others or seen only what fits in its context. Same grants, same data guard, so a full week comes whole, all 40 events, with the poisoned title withheld.
+- **Two kinds of true facts.** How long an overlap lasts, only when it is said of the overlap: "la entrevista dura 30 minutos" is still rejected. And a day that was read and has nothing, only in a sentence that says so and nothing else: "Almuerzo con Mateo el 8 de noviembre" is still rejected, as is "del 4 al 10 no hay eventos", because there are.
+- **The card that waits.** A model that insists "He creado el evento" no longer turns a held event into "no pude verificar": the code announces the card.
+
+### Seen while reading the answers, and not fixed
+
+- One of the ten answers now, and the one to "Agenda reunirme con Laura mañana a las 3", had the wrong weekday: "Thursday, 4 November 2026", a Wednesday. The guard checks the date, not the weekday next to it. The card has the right one.
+- Four of the ten put the gym at a place called "Gym", which is in no data.
 
 ## Run it
 
