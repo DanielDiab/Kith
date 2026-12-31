@@ -241,11 +241,11 @@ public actor Agent {
                 await recorder.record(.outputGuard, "output", startedAt: t, detail: ["claims_checked": String(verdict.checkedClaims)])
                 guard let gap = await gap(needsData: needsData, gate: gate, userText: userText, reply: reply.text) else {
                     let held = await gate.heldWrites
-                    if !gate.writeRequested, let miss = OverlapCheck.miss(reply.text, overlaps: await gate.overlaps, asked: asksForOverlaps) {
+                    if !gate.writeRequested, let miss = OverlapCheck.miss(reply.text, overlaps: await gate.overlaps, asked: asksForOverlaps, today: now(), timeZone: config.timeZone) {
                         await recorder.record(.outputGuard, "overlaps", status: .failed, startedAt: t, detail: ["gap": miss.kind.rawValue])
                         guard toldOverlaps.isEmpty else {
                             await overlapsByCode()
-                            let kept = OverlapCheck.withoutDenials(reply.text)
+                            let kept = OverlapCheck.withoutDenials(reply.text, overlaps: await gate.overlaps, today: now(), timeZone: config.timeZone)
                             return await finish(await complete((kept.isEmpty ? "" : kept + "\n\n") + Replies.overlaps(miss.overlaps, spanish)), .answered, gate: gate)
                         }
                         toldOverlaps = miss.overlaps

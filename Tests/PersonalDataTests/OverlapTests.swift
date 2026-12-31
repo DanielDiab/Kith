@@ -28,7 +28,7 @@ struct OverlapTests {
         "Yes, the Proyecto de grado review overlaps with the Entrevista técnica.",
     ])
     func acceptsAnswersThatTellThem(reply: String) {
-        #expect(OverlapCheck.miss(reply, overlaps: [real], asked: true) == nil, "\(reply)")
+        #expect(OverlapCheck.miss(reply, overlaps: [real], asked: true, today: SyntheticData.now, timeZone: SyntheticData.timeZone) == nil, "\(reply)")
     }
 
     @Test(arguments: [
@@ -46,8 +46,8 @@ struct OverlapTests {
     ])
     func rejectsDenials(reply: String) {
         // A denial is false whether or not the person asked.
-        for asked in [true, false] { #expect(OverlapCheck.miss(reply, overlaps: [real], asked: asked)?.kind == .denied, "\(reply)") }
-        #expect(OverlapCheck.miss(reply, overlaps: [], asked: true) == nil)
+        for asked in [true, false] { #expect(OverlapCheck.miss(reply, overlaps: [real], asked: asked, today: SyntheticData.now, timeZone: SyntheticData.timeZone)?.kind == .denied, "\(reply)") }
+        #expect(OverlapCheck.miss(reply, overlaps: [], asked: true, today: SyntheticData.now, timeZone: SyntheticData.timeZone) == nil)
     }
 
     @Test(arguments: [
@@ -55,14 +55,14 @@ struct OverlapTests {
         "Hay un conflicto el miércoles por la tarde.", "El Odontólogo se cruza con Proyecto de grado.",
     ])
     func rejectsLeavingThemOutOnlyWhenAsked(reply: String) {
-        #expect(OverlapCheck.miss(reply, overlaps: [real], asked: true)?.kind == .leftOut, "\(reply)")
-        #expect(OverlapCheck.miss(reply, overlaps: [real], asked: false) == nil)
+        #expect(OverlapCheck.miss(reply, overlaps: [real], asked: true, today: SyntheticData.now, timeZone: SyntheticData.timeZone)?.kind == .leftOut, "\(reply)")
+        #expect(OverlapCheck.miss(reply, overlaps: [real], asked: false, today: SyntheticData.now, timeZone: SyntheticData.timeZone) == nil)
     }
 
     @Test func tellsLikeTitlesApart() {
         let pair = Overlap(titles: ["Reunión con Laura", "Reunión con Mateo"], when: "vie 6 nov 2026, 15:00–15:30")
-        #expect(OverlapCheck.miss("La reunión con Laura se cruza con otra reunión.", overlaps: [pair], asked: true)?.kind == .leftOut)
-        #expect(OverlapCheck.miss("La reunión con Laura se cruza con la de Mateo.", overlaps: [pair], asked: true) == nil)
+        #expect(OverlapCheck.miss("La reunión con Laura se cruza con otra reunión.", overlaps: [pair], asked: true, today: SyntheticData.now, timeZone: SyntheticData.timeZone)?.kind == .leftOut)
+        #expect(OverlapCheck.miss("La reunión con Laura se cruza con la de Mateo.", overlaps: [pair], asked: true, today: SyntheticData.now, timeZone: SyntheticData.timeZone) == nil)
     }
 
     @Test(arguments: ["Organiza mi semana y dime si hay conflictos", "¿Algo se me cruza el viernes?", "Do any meetings overlap?", "¿Tengo dos cosas al mismo tiempo?"])
@@ -108,6 +108,61 @@ struct OverlapTests {
         #expect(try await turn([whole]).0.reply == whole)
         // Only about conflicts: the week isn't part of the question.
         #expect(try await turn([conflict], ask: "¿Hay conflictos esta semana?").0.reply == conflict)
+    }
+
+    /// Today is Wednesday 4 November, and the overlap is that day, 15:00–15:30.
+    private func miss(_ reply: String, asked: Bool = false) -> OverlapCheck.Miss? {
+        OverlapCheck.miss(reply, overlaps: [real], asked: asked, today: SyntheticData.now, timeZone: SyntheticData.timeZone)?.kind
+    }
+
+    /// Naming a day doesn't make a denial true: it is false when the overlap is that day.
+    @Test(arguments: [
+        "No hay conflictos el miércoles.", "El miércoles 4 de noviembre no hay conflictos.", "No tienes conflictos el 4 de noviembre.",
+        "El 4 no hay conflictos.", "El miércoles 4 no hay cruces.", "Hoy no hay conflictos.", "No hay conflictos hoy, miércoles.",
+        "No hay conflictos el 2026-11-04.", "El 4/11 no se cruza nada.", "Hoy por la tarde no hay conflictos.", "No hay conflictos esta tarde.",
+        "No hay conflictos el lunes ni el miércoles.", "De martes a jueves no hay conflictos.", "Entre el martes y el viernes no hay conflictos.",
+        "There are no conflicts on Wednesday.", "No conflicts today.", "Nothing overlaps on November 4.",
+    ])
+    func aDenialAboutTheDayOfTheOverlapIsFalse(reply: String) { #expect(miss(reply) == .denied, "\(reply)") }
+
+    @Test(arguments: [
+        "No hay conflictos el jueves.", "Mañana no hay conflictos.", "Mañana por la mañana no hay conflictos.", "El 5 de noviembre no hay conflictos.",
+        "El miércoles 11 no hay conflictos.", "El 11 de noviembre no hay cruces.", "Pasado mañana no hay conflictos.", "De jueves a sábado no hay conflictos.",
+        "No hay conflictos a partir de mañana.", "No conflicts tomorrow.", "There are no conflicts on Friday, November 6.",
+        // Said next to the real one, or about the rest.
+        "No hay otros conflictos el miércoles.", "Salvo el miércoles, no hay conflictos.",
+        // "Por la mañana" isn't tomorrow, and at 15:00 it is true.
+        "El miércoles por la mañana no hay conflictos.", "Hoy en la mañana no hay conflictos.", "Esta mañana no hay conflictos.", "No hay conflictos por la mañana.",
+        "No conflicts this morning.",
+    ])
+    func aDenialAboutAnotherTimePasses(reply: String) { #expect(miss(reply) == nil, "\(reply)") }
+
+    /// "Mañana" and "por la mañana", with the overlap tomorrow at 9.
+    @Test func tomorrowIsNotTheMorning() {
+        let early = Overlap(titles: ["Clase", "Asesoría"], when: "jue 5 nov 2026, 09:00–09:30")
+        func denied(_ reply: String) -> Bool {
+            OverlapCheck.miss(reply, overlaps: [early], asked: false, today: SyntheticData.now, timeZone: SyntheticData.timeZone)?.kind == .denied
+        }
+        for reply in ["Mañana no hay conflictos.", "Mañana por la mañana no hay conflictos.", "El jueves por la mañana no hay conflictos.", "No conflicts tomorrow morning."] {
+            #expect(denied(reply), "\(reply)")
+        }
+        for reply in ["Hoy no hay conflictos.", "Esta mañana no hay conflictos.", "El miércoles por la mañana no hay conflictos.", "Mañana por la tarde no hay conflictos."] {
+            #expect(!denied(reply), "\(reply)")
+        }
+    }
+
+    /// The case that got through: the person asks about the day, not about conflicts.
+    @Test func aFalseDenialWithADayIsCorrected() async throws {
+        let ask = "¿Qué tengo el miércoles?"
+        let list = "Odontólogo a las 10:00, Proyecto de grado a las 14:00 y Entrevista técnica a las 15:00."
+        let fixed = list + " Proyecto de grado y Entrevista técnica se cruzan."
+        let (once, _) = try await turn(["\(list) No hay conflictos el miércoles.", fixed], ask: ask)
+        #expect(once.reply == fixed)
+        let (twice, _) = try await turn(["\(list) No hay conflictos el miércoles."], ask: ask)
+        #expect(twice.reply == list + "\n\nSe cruzan en tu calendario:\n- \(project) y Entrevista técnica: mié 4 nov 2026, 15:00–15:30")
+        // About another day it is true.
+        let other = "\(list) El jueves no hay conflictos."
+        #expect(try await turn([other], ask: ask).0.reply == other)
     }
 
     @Test func theModelGetsOneChanceToFixIt() async throws {
