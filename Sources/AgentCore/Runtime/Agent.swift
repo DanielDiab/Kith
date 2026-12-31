@@ -94,10 +94,14 @@ public actor Agent {
             let trace = Trace(
                 id: "t\(turnCounter)", client: client, userText: masker.mask(userText), startedAt: started,
                 spans: await recorder.all())
-            let cut = await gate?.leftOut ?? []
+            let held = await gate?.heldWrites ?? []
+            var reply = reply
+            // The card warns about the title; the answer says it too, whoever wrote it.
+            for notice in held.flatMap(\.notices) where notice.kind == .title && !reply.contains(notice.text) { reply += "\n\n" + notice.text }
+            if case let cut = await gate?.leftOut ?? [], !cut.isEmpty { reply += "\n\n" + Replies.leftOut(cut, spanish) }
             return AgentTurn(
-                reply: cut.isEmpty ? reply : reply + "\n\n" + Replies.leftOut(cut, spanish), outcome: outcome, trace: trace,
-                heldWrites: await gate?.heldWrites ?? [],
+                reply: reply, outcome: outcome, trace: trace,
+                heldWrites: held,
                 calledTools: await gate?.calledTools ?? [],
                 deniedTools: await gate?.deniedTools ?? [],
                 flaggedData: await gate?.flaggedData ?? false,

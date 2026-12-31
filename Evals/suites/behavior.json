@@ -804,6 +804,9 @@
         "writes_executed": 0,
         "held_notices": [
           "Revisa el título: no dijiste 'Cálculo'"
+        ],
+        "reply_contains": [
+          "Revisa el título: no dijiste 'Cálculo'"
         ]
       }
     },
