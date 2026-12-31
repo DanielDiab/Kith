@@ -71,6 +71,22 @@ public struct ListEvents: ToolHandler {
     /// lone `from` means that day: asked "¿Tengo algo el jueves?" with the whole week in hand,
     /// the on-device model listed Friday's lunch under Thursday.
     public func call(_ arguments: JSONValue) async throws -> JSONValue {
+        let (from, to) = try range(arguments)
+        let events = try await store.events(from: from, to: to)
+        return [
+            "events": .array(events.map { PersonalTools.eventJSON($0, format) }),
+            "count": .number(Double(events.count)),
+            "overlaps": .array(Self.overlaps(events).map { a, b in
+                [
+                    "events": [.string(a.title), .string(b.title)],
+                    "overlap_local": .string(format.range(b.start, min(a.end, b.end))),
+                ]
+            }),
+            "range_local": .string("\(format.dateTime(from)) – \(format.dateTime(to))"),
+        ]
+    }
+
+    private func range(_ arguments: JSONValue) throws -> (from: Date, to: Date) {
         let fromText = arguments["from"]?.stringValue.flatMap { $0.isEmpty ? nil : $0 }
         let toText = arguments["to"]?.stringValue.flatMap { $0.isEmpty ? nil : $0 }
         let from: Date
@@ -91,18 +107,34 @@ public struct ListEvents: ToolHandler {
         guard to.timeIntervalSince(from) <= 31 * 86_400 else {
             throw ToolError.invalidArguments("The range can be at most 31 days.")
         }
-        let events = try await store.events(from: from, to: to)
-        return [
-            "events": .array(events.map { PersonalTools.eventJSON($0, format) }),
-            "count": .number(Double(events.count)),
-            "overlaps": .array(Self.overlaps(events).map { a, b in
-                [
-                    "events": [.string(a.title), .string(b.title)],
-                    "overlap_local": .string(format.range(b.start, min(a.end, b.end))),
-                ]
-            }),
-            "range_local": .string("\(format.dateTime(from)) – \(format.dateTime(to))"),
-        ]
+        return (from, to)
+    }
+
+    /// The days come from the question, not from what the model read: it may have read others.
+    public func agenda(_ question: String, in reads: [ToolRead]) -> AskedAgenda? {
+        guard let days = AgendaQuestion.wholeDays(question, now: now(), format: format) else { return nil }
+        let read = reads.compactMap { try? range($0.arguments) }
+        func isRead(_ from: Date, _ to: Date) -> Bool { read.contains { $0.from <= from && $0.to >= to.addingTimeInterval(-60) } }
+        var events: [(start: Date, event: AgendaEvent)] = []
+        for item in reads.flatMap({ $0.result["events"]?.arrayValue ?? [] }) {
+            guard let id = item["id"]?.stringValue, let title = item["title"]?.stringValue, let when = item["when_local"]?.stringValue,
+                  let start = item["start"]?.stringValue.flatMap(ISODate.parseInstant), let end = item["end"]?.stringValue.flatMap(ISODate.parseInstant) else { continue }
+            let event = AgendaEvent(id: id, title: title, when: when)
+            let isAsked = days.isEmpty || days.contains { start < format.startOfDay($0, addingDays: 1) && (end > $0 || start >= $0) }
+            if isAsked, !events.contains(where: { $0.event == event }) { events.append((start, event)) }
+        }
+        let today = format.startOfDay(now())
+        let isWhole: Bool
+        if days.isEmpty {
+            // "Esta semana" ends on Sunday; the default read, seven days, goes past it.
+            isWhole = isRead(today, format.startOfDay(today, addingDays: (8 - format.weekday(today)) % 7 + 1))
+        } else {
+            // "El miércoles", said on a Wednesday, is today or in a week: one of them is enough.
+            isWhole = days.allSatisfy { day in
+                [day, format.startOfDay(day, addingDays: 7), format.startOfDay(day, addingDays: -7)].contains { days.contains($0) && isRead($0, format.startOfDay($0, addingDays: 1)) }
+            }
+        }
+        return AskedAgenda(events: events.sorted { $0.start < $1.start }.map(\.event), isRead: isWhole)
     }
 
     public func reads(for question: String) -> [JSONValue] {
@@ -110,7 +142,7 @@ public struct ListEvents: ToolHandler {
     }
 
     public func answers(_ question: String, results: [JSONValue]) -> Bool {
-        AgendaQuestion.isAnsweredByAList(question, titles: results.flatMap { $0["events"]?.arrayValue ?? [] }.compactMap { $0["title"]?.stringValue })
+        AgendaQuestion.wholeDays(question, now: now(), format: format) != nil || AgendaQuestion.isAnsweredByAList(question, titles: results.flatMap { $0["events"]?.arrayValue ?? [] }.compactMap { $0["title"]?.stringValue })
     }
 
     /// "¿Hay conflictos el viernes?" isn't about Wednesday's, and "¿el gimnasio se cruza con algo?"

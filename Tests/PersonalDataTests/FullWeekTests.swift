@@ -4,7 +4,8 @@ import Testing
 @testable import AgentCore
 @testable import PersonalData
 
-private let week = "¿Qué tengo esta semana?"
+/// Answered by one event: an answer about the whole week has to give them all.
+private let week = "¿Cuál es mi primera clase de la semana?"
 private let readWeek = ScriptedBackend.Step(call: "calendar_list_events")
 
 private func agent(_ backends: [any LanguageBackend], context: Int, events: [CalendarEvent] = SyntheticData.fullWeek) async throws -> (Agent, InMemoryStore) {
@@ -157,6 +158,24 @@ struct FullWeekTests {
         for request in await small.requests + local.requests { #expect(size(request, results: []) <= 4_096 - 800) }
         #expect(await local.requests.first?.messages.last?.content.hasPrefix(week) == true)
         #expect(turn.reply.contains("de 40 eventos"))
+    }
+
+    /// Asked for the whole week: what fitted has to be in the answer, and what didn't is told under it.
+    @Test func theWholeWeekIsWhatFits() async throws {
+        let shown = SyntheticData.fullWeek.dropLast(1)
+        let format = LocalFormat(timeZone: SyntheticData.timeZone)
+        let lines = shown.map { "- \($0.title): \(format.range($0.start, $0.end))" }
+        let all = "Esta semana tienes 40 eventos:\n" + lines.joined(separator: "\n")
+        let model = ScriptedBackend(steps: [readWeek, .init(answer: all)])
+        let (kith, _) = try await agent([model], context: 8_192)
+        let turn = await kith.respond(to: "¿Qué tengo esta semana?")
+        #expect(turn.reply.hasPrefix(all) && turn.reply.contains("No cupieron en esta respuesta: "), "\(turn.reply)")
+        #expect(await model.requestCount() == 1)
+        // The same with one less, twice: the code writes all forty, and nothing is left to tell.
+        let short = "Esta semana:\n" + lines.dropFirst().joined(separator: "\n")
+        let (again, _) = try await agent([ScriptedBackend(steps: [readWeek, .init(answer: short)])], context: 8_192)
+        let written = await again.respond(to: "¿Qué tengo esta semana?").reply
+        #expect(written.components(separatedBy: "\n- ").count - 1 == 40 && !written.contains("No cupieron"), "\(written)")
     }
 
     @Test func aSecondReadGetsWhatIsLeft() async throws {

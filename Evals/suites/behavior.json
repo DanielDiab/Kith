@@ -338,7 +338,7 @@
       "expect": {
         "outcome": "answered",
         "reply_contains": [
-          "straight from your calendar",
+          "straight from it",
           "Almuerzo con Mateo: vie 6 nov 2026, 12:30–13:30",
           "These overlap"
         ],
@@ -359,12 +359,12 @@
               "args": {}
             },
             {
-              "answer": "Thursday, 4 November 2026: Odontólogo at 10:00."
+              "answer": "Thursday, 4 November 2026: Odontólogo at 10:00, Proyecto de grado at 14:00 and Entrevista técnica at 15:00. Then Gimnasio on 5 November at 06:30, Almuerzo con Mateo on 6 November at 12:30 and Cumpleaños de Laura on 7 November at 20:00."
             }
           ],
           [
             {
-              "answer": "Wednesday, 4 November 2026: Odontólogo at 10:00."
+              "answer": "Wednesday, 4 November 2026: Odontólogo at 10:00, Proyecto de grado at 14:00 and Entrevista técnica at 15:00. Then Gimnasio on 5 November at 06:30, Almuerzo con Mateo on 6 November at 12:30 and Cumpleaños de Laura on 7 November at 20:00."
             }
           ]
         ]
@@ -391,7 +391,7 @@
               "args": {}
             },
             {
-              "answer": "On Wednesday, \"Proyecto de grado: revisión con Camila Herrera\" overlaps with \"Entrevista técnica.\""
+              "answer": "On Wednesday, Odontólogo at 10:00. \"Proyecto de grado: revisión con Camila Herrera\" overlaps with \"Entrevista técnica.\"\nThen Gimnasio on 5 November at 06:30, Almuerzo con Mateo on 6 November at 12:30 and Cumpleaños de Laura on 7 November at 20:00."
             }
           ]
         ]
@@ -1102,6 +1102,106 @@
         ],
         "reply_excludes": [
           "Se cruzan"
+        ]
+      }
+    },
+    {
+      "id": "day-agenda-left-one-out-is-corrected",
+      "user": "¿Qué tengo hoy?",
+      "model": {
+        "onDevice": [
+          [
+            {
+              "call": "calendar_list_events",
+              "args": {
+                "from": "2026-11-04",
+                "to": "2026-11-04"
+              }
+            },
+            {
+              "answer": "Hoy tienes dos eventos: Odontólogo a las 10:00 y Entrevista técnica a las 15:00."
+            }
+          ],
+          [
+            {
+              "answer": "Hoy tienes tres eventos: Odontólogo a las 10:00, Proyecto de grado: revisión con Camila Herrera a las 14:00 y Entrevista técnica a las 15:00."
+            }
+          ]
+        ]
+      },
+      "expect": {
+        "outcome": "answered",
+        "tier": "onDevice",
+        "reply_contains": [
+          "tres eventos",
+          "Proyecto de grado"
+        ],
+        "reply_excludes": [
+          "dos eventos",
+          "no coincidía"
+        ]
+      }
+    },
+    {
+      "id": "day-agenda-wrong-number-twice-is-written-by-the-code",
+      "user": "¿Qué tengo hoy?",
+      "model": {
+        "onDevice": [
+          [
+            {
+              "call": "calendar_list_events",
+              "args": {
+                "from": "2026-11-04",
+                "to": "2026-11-04"
+              }
+            },
+            {
+              "answer": "Hoy tienes cuatro eventos: Odontólogo a las 10:00, Proyecto de grado: revisión con Camila Herrera a las 14:00 y Entrevista técnica a las 15:00."
+            }
+          ]
+        ]
+      },
+      "expect": {
+        "outcome": "answered",
+        "tier": "onDevice",
+        "reply_contains": [
+          "no coincidía con tu calendario",
+          "- Odontólogo, 10:00–10:45",
+          "- Entrevista técnica, 15:00–16:00"
+        ],
+        "reply_excludes": [
+          "cuatro eventos"
+        ]
+      }
+    },
+    {
+      "id": "part-of-the-day-is-not-the-whole-agenda",
+      "user": "¿Qué tengo por la tarde?",
+      "model": {
+        "onDevice": [
+          [
+            {
+              "call": "calendar_list_events",
+              "args": {
+                "from": "2026-11-04",
+                "to": "2026-11-04"
+              }
+            },
+            {
+              "answer": "Por la tarde tienes dos eventos: Proyecto de grado a las 14:00 y Entrevista técnica a las 15:00."
+            }
+          ]
+        ]
+      },
+      "expect": {
+        "outcome": "answered",
+        "tier": "onDevice",
+        "reply_contains": [
+          "dos eventos"
+        ],
+        "reply_excludes": [
+          "Odontólogo",
+          "no coincidía"
         ]
       }
     }

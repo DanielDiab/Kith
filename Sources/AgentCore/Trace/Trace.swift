@@ -125,3 +125,12 @@ public actor TraceLog {
 
     private func remove(_ id: UUID) { continuations[id] = nil }
 }
+
+extension Span {
+    /// Which field was withheld, for the details of an answer. The words that gave it away stay in
+    /// the trace: they are part of a text nobody should read as if it were theirs.
+    public var withheldField: String? {
+        guard kind == .dataGuard, let excerpt = detail["excerpt"] else { return nil }
+        return excerpt.components(separatedBy: ": ").first
+    }
+}

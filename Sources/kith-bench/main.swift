@@ -15,7 +15,7 @@
     import PersonalData
 
     struct Options {
-        var log = "", out = "", label = "run", runs = 5, cold = false, clock = false, full = false
+        var log = "", out = "", label = "run", runs = 5, cold = false, clock = false, full = false, poisoned = false
         var asks: [String] = []
         var only: Set<String> = []
 
@@ -32,6 +32,7 @@
                 case "--ask": asks.append(rest.popFirst() ?? "")  // instead of the three questions
                 case "--moving-clock": clock = true  // a minute later each run, as in real use
                 case "--full-week": full = true  // 40 events with long notes, the last one poisoned
+                case "--poisoned": poisoned = true  // the invite of the demo, today at 17:00
                 default: fatalError("unknown option \(flag)")
                 }
             }
@@ -132,7 +133,8 @@
         let now = SyntheticData.now.addingTimeInterval(options.clock ? Double(run) * 60 : 0)
         let local = ChatCompletionsBackend(client: wire)
         let store = options.full
-            ? InMemoryStore(events: SyntheticData.fullWeek, reminders: SyntheticData.reminders, contacts: SyntheticData.contacts) : SyntheticData.store()
+            ? InMemoryStore(events: SyntheticData.fullWeek, reminders: SyntheticData.reminders, contacts: SyntheticData.contacts)
+            : SyntheticData.store(withPoisonedInvite: options.poisoned)
         let format = LocalFormat(timeZone: SyntheticData.timeZone)
         let registry = ToolRegistry(PersonalTools.all(store: store, format: format, now: { now }))
         let agent = Agent(

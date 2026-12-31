@@ -175,12 +175,12 @@ struct SpanRow: View {
         }
     }
 
-    /// The raw values worth seeing as written: what a tool was called with, what was withheld.
+    /// The raw values worth seeing as written: what a tool was called with, which field was withheld.
     private var technical: [String] {
         let d = span.detail
         var out: [String] = []
         if span.kind == .tool, let args = d["args"] { out.append(args) }
-        if span.kind == .dataGuard, let excerpt = d["excerpt"] { out.append(excerpt) }
+        if let field = span.withheldField { out.append(field) }
         return out
     }
 

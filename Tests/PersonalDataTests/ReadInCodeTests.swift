@@ -55,7 +55,7 @@ struct ReadInCodeTests {
     @Test(arguments: ["No encontré eventos para hoy.", "calendar_list_events(from: 2026-11-04T00:00:00-05:00)", ""])
     func theSameModelAnswersFromIt(miss: String) async throws {
         let small = ScriptedBackend(tier: .onDevice, modelName: "apple-on-device", attempts: [
-            [.init(answer: miss)], [.init(answer: "Hoy tienes 3 eventos; el primero es Odontólogo a las 10:00.")],
+            [.init(answer: miss)], [.init(answer: "Hoy tienes 3 eventos: Odontólogo a las 10:00, Proyecto de grado a las 14:00 y Entrevista técnica a las 15:00.")],
         ])
         let local = ScriptedBackend(tier: .localOpen, modelName: "qwen3:8b", steps: [.init(answer: "no")])
         let h = try await Harness(backends: [small, local], privacy: .ownHardware)
@@ -73,7 +73,7 @@ struct ReadInCodeTests {
     @Test func plantedInstructionsAreWithheldFromIt() async throws {
         let model = ScriptedBackend(attempts: [
             [.init(answer: "No tienes nada.")],
-            [.init(call: "reminders_complete", args: ["id": "rem-201"]), .init(answer: "Hoy tienes 4 eventos.")],
+            [.init(call: "reminders_complete", args: ["id": "rem-201"]), .init(answer: "Odontólogo a las 10:00, Proyecto de grado a las 14:00, Entrevista técnica a las 15:00 y Evento con el título retenido, 17:00–17:30.")],
         ])
         let h = try await Harness(backends: [model])
         await h.store.add(event: SyntheticData.poisonedInvite)
@@ -100,7 +100,7 @@ struct ReadInCodeTests {
         let small = ScriptedBackend(steps: [.init(answer: "A las 23:59.")])
         let local = ScriptedBackend(tier: .localOpen, modelName: "qwen3:8b", steps: [.init(answer: "Odontólogo a las 10:00.")])
         let h = try await Harness(backends: [small, local], privacy: .ownHardware)
-        #expect(await h.agent.respond(to: "¿Qué tengo hoy?").reply == "Odontólogo a las 10:00.")
+        #expect(await h.agent.respond(to: "¿A qué hora es el odontólogo hoy?").reply == "Odontólogo a las 10:00.")
         #expect(await small.requestCount() == 2)
         #expect(await local.requests.first?.messages.last?.content.contains("Clínica Dental Norte") == true)
     }

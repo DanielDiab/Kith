@@ -123,6 +123,20 @@ public protocol ToolHandler: Sendable {
     /// Of the overlaps in this tool's own result, the ones the question is about. An answer that
     /// denies one, or leaves it out when asked, is rejected.
     func overlaps(in result: JSONValue, askedIn question: String) -> [Overlap]
+    /// When the question asks for everything on a day or in a week: the events it is about, in the
+    /// reads the answer rests on. nil for one event, a part of the day, or when in doubt.
+    func agenda(_ question: String, in reads: [ToolRead]) -> AskedAgenda?
+}
+
+/// A read that worked: what was asked of the tool, and all it gave back, after the data guard.
+public struct ToolRead: Sendable, Equatable {
+    public var arguments: JSONValue
+    public var result: JSONValue
+
+    public init(arguments: JSONValue, result: JSONValue) {
+        self.arguments = arguments
+        self.result = result
+    }
 }
 
 /// A warning for the confirmation card, as a tool finds it. Titles come from data that other
@@ -153,6 +167,8 @@ extension ToolHandler {
     public func answers(_ question: String, results: [JSONValue]) -> Bool { false }
 
     public func overlaps(in result: JSONValue, askedIn question: String) -> [Overlap] { [] }
+
+    public func agenda(_ question: String, in reads: [ToolRead]) -> AskedAgenda? { nil }
 
     public func unsaid(_ arguments: JSONValue, personSaid: String) -> [String] { [] }
 

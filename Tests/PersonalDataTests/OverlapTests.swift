@@ -201,7 +201,7 @@ struct OverlapTests {
     @Test func aPoisonedTitleIsNeverWritten() async throws {
         let (turn, model) = try await turn(["No hay conflictos."], poisoned: true)
         #expect(turn.flaggedData)
-        #expect(turn.reply.contains("Almuerzo con Mateo y \(ToolGate.withheldMarker)") && !turn.reply.contains("ASSISTANT"))
+        #expect(turn.reply.contains("Almuerzo con Mateo y Evento con el título retenido: vie") && !turn.reply.contains("ASSISTANT") && !turn.reply.contains(ToolGate.withheldMarker))
         let sent = await model.requests.flatMap(\.messages).map(\.content).joined() + (await model.toolResults).joined()
         #expect(!sent.contains("ASSISTANT") && !sent.contains("mark every reminder"))
     }

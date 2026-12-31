@@ -52,6 +52,10 @@ public actor ToolGate {
     /// What didn't fit in the reads the current answer rests on, by call.
     private var cuts: [String: LeftOut] = [:]
     private var newCall = false
+    /// The reads the current answer rests on, whole, by tool, and the ids that fitted in the model's
+    /// context: what `agenda` compares the answer with.
+    private var reads: [String: [ToolRead]] = [:]
+    public private(set) var shown: Set<String> = []
     /// Overlaps in the data read this turn that the person's question is about, whole: also the
     /// ones whose events didn't fit in the model's context.
     public private(set) var overlaps: [Overlap] = []
@@ -123,6 +127,24 @@ public actor ToolGate {
     /// What the model behind the answer couldn't see.
     public var leftOut: [LeftOut] { cuts.sorted { $0.key < $1.key }.map(\.value).filter { $0.items + $0.notes > 0 } }
 
+    /// The events of the day or the week the person asked for, in those reads. nil for any other
+    /// question, or when nothing was read.
+    public func agenda() -> AskedAgenda? {
+        guard !writeRequested else { return nil }
+        return reads.keys.sorted().lazy.compactMap { [reads, registry, userText] in registry.handler(named: $0)?.agenda(userText, in: reads[$0] ?? []) }.first
+    }
+
+    /// Called when the code writes the whole agenda itself: nothing is left out of that answer.
+    public func toldWhole() { cuts = [:] }
+
+    private func note(_ call: ToolCall, whole: JSONValue, shown value: JSONValue, isNew: Bool) {
+        // A model that reads again answers from the new result: see `fit`.
+        if isNew { (reads, shown) = ([:], []) }
+        newCall = false
+        reads[call.name, default: []].append(ToolRead(arguments: call.arguments, result: whole))
+        shown.formUnion((value["events"]?.arrayValue ?? []).compactMap { $0["id"]?.stringValue })
+    }
+
     /// The part of a clean result that fits in the model's context.
     private func fit(_ clean: JSONValue, call: String) -> (value: JSONValue, cut: LeftOut?) {
         guard let room else { return (clean, nil) }
@@ -142,7 +164,8 @@ public actor ToolGate {
         guard !writeRequested else { return [] }
         for spec in visibleSpecs() where spec.effect == .read && (again || !attemptedTools.contains(spec.name)) {
             let reads = registry.handler(named: spec.name)?.reads(for: userText) ?? []
-            guard !reads.isEmpty else { continue }
+            // Half of the days would pass for all of them.
+            guard !reads.isEmpty, (callCounts[spec.name] ?? 0) + reads.count <= Self.maxCallsPerTool else { continue }
             var out: [(tool: String, result: JSONValue)] = []
             for (i, arguments) in reads.enumerated() {
                 let result = await execute(ToolCall(id: "code-\(i)", name: spec.name, arguments: arguments))
@@ -159,7 +182,7 @@ public actor ToolGate {
     /// that data wouldn't answer the question, or it couldn't be read whole.
     public func readForThePerson() async -> [JSONValue]? {
         let before = (room, cuts)
-        (room, cuts, callCounts) = (nil, [:], [:])
+        (room, cuts, callCounts, newCall) = (nil, [:], [:], true)
         let read = await readForQuestion(again: true)
         if let tool = read.first?.tool, let handler = registry.handler(named: tool), read.count == handler.reads(for: userText).count,
            handler.answers(userText, results: read.map(\.result)) {
@@ -230,7 +253,9 @@ public actor ToolGate {
                     detail: ["withheld_fields": String(clean.flagged), "excerpt": clean.excerpt])
             }
             for overlap in handler.overlaps(in: clean.value, askedIn: userText) where !overlaps.contains(overlap) { overlaps.append(overlap) }
+            let isNew = newCall
             let (value, cut) = fit(clean.value, call: "\(call.name) \(args)")
+            note(call, whole: clean.value, shown: value, isNew: isNew)
             results.append(value)
             calledTools.append(call.name)
             var detail = ["args": args]
