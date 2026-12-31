@@ -28,6 +28,8 @@ final class AppModel {
     var progress = ""
     /// Opens every answer's details as it appears (set by the screenshot capture in debug builds).
     var expandTraces = false
+    /// Scrolls to one step of the open details, by `Trace.anchor` (set by the same capture).
+    var revealedStep: String?
     var lastError: String?
     var claudeKeySet = !KithRuntime.claudeKey.isEmpty
 
@@ -120,6 +122,10 @@ final class AppModel {
     }
 
     func profile(_ tier: Tier) -> TierProfile? { profiles.first { $0.tier == tier } }
+}
+
+extension Trace {
+    func anchor(_ span: Span) -> String { "\(id)-\(span.id)" }
 }
 
 extension TurnStep {

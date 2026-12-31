@@ -35,6 +35,9 @@ struct ChatView: View {
             .onChange(of: model.busy) {
                 if model.busy { withAnimation(.snappy) { proxy.scrollTo("thinking", anchor: .bottom) } }
             }
+            .onChange(of: model.revealedStep) {
+                if let step = model.revealedStep { withAnimation(.easeInOut(duration: 1)) { proxy.scrollTo(step, anchor: .center) } }
+            }
             .safeAreaInset(edge: .top, spacing: 0) {
                 if !model.pending.isEmpty {
                     PendingWritesView()

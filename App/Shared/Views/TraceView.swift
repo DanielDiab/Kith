@@ -12,7 +12,7 @@ struct TraceView: View {
             summary
             VStack(alignment: .leading, spacing: 0) {
                 ForEach(Array(trace.spans.enumerated()), id: \.element.id) { index, span in
-                    SpanRow(span: span, isLast: index == trace.spans.count - 1)
+                    SpanRow(span: span, isLast: index == trace.spans.count - 1).id(trace.anchor(span))
                 }
             }
         }
