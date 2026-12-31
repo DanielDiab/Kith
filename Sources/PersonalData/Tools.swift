@@ -228,6 +228,19 @@ public struct CreateEvent: ToolHandler {
         return "Create “\(d.title)” · \(format.range(d.start, d.end))\(length)\(place)"
     }
 
+    public func unsaid(_ arguments: JSONValue, personSaid: String) -> [String] {
+        TitleWords.unsaid(in: arguments["title"]?.stringValue ?? "", said: personSaid)
+    }
+
+    public func corrects(_ old: JSONValue, with new: JSONValue, personSaid: String) -> Bool {
+        guard let start = old["start"], start == new["start"], let a = old["title"]?.stringValue, let b = new["title"]?.stringValue else { return false }
+        return TitleWords.keeps(b, whatWasSaidIn: a, said: personSaid)
+    }
+
+    public func unsaidNotice(_ words: String) -> String {
+        format.language == .es ? "Revisa el título: no dijiste \(words)" : "Check the title: you didn't say \(words)"
+    }
+
     public func isWholeRequest(_ arguments: JSONValue, personSaid: String) -> Bool {
         guard let d = try? draft(arguments) else { return false }
         return WholeRequest.isOnly(d, in: personSaid, format: format, now: now())

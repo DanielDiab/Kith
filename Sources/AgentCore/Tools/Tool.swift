@@ -102,6 +102,15 @@ public protocol ToolHandler: Sendable {
     /// What the person should know before confirming a write, found in their own data (an event
     /// it overlaps). It never blocks the write.
     func notices(_ arguments: JSONValue) async -> [ProposalNotice]
+    /// Words of a write that the person will read as theirs (an event's title) and never said.
+    /// The model is asked once to fix them; after that the card points them out. `personSaid` is
+    /// everything the person wrote in the conversation.
+    func unsaid(_ arguments: JSONValue, personSaid: String) -> [String]
+    /// The warning for the card, given those words once they passed the data guard.
+    func unsaidNotice(_ words: String) -> String
+    /// Whether `new` is the write `old` was meant to be, with another title: "Llamada con Mateo"
+    /// after "Cálculo con Mateo" at the same time. Then only `new` waits for the person.
+    func corrects(_ old: JSONValue, with new: JSONValue, personSaid: String) -> Bool
     /// Whether this write, as resolved, is everything the person's message asked for. Then the
     /// code can announce it and no model has to. When in doubt, false.
     func isWholeRequest(_ arguments: JSONValue, personSaid: String) -> Bool
@@ -134,6 +143,12 @@ extension ToolHandler {
     public func isWholeRequest(_ arguments: JSONValue, personSaid: String) -> Bool { false }
 
     public func reads(for question: String) -> [JSONValue] { [] }
+
+    public func unsaid(_ arguments: JSONValue, personSaid: String) -> [String] { [] }
+
+    public func unsaidNotice(_ words: String) -> String { words }
+
+    public func corrects(_ old: JSONValue, with new: JSONValue, personSaid: String) -> Bool { false }
 
     public func resolve(_ arguments: JSONValue, personSaid: String) async throws -> JSONValue { arguments }
 

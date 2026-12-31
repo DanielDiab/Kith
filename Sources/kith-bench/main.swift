@@ -171,7 +171,7 @@
         }
         let steps = turn.trace.spans.map { s in
             Step(kind: s.kind.rawValue, name: s.name, status: s.status.rawValue, tier: s.tier?.rawValue, ms: s.durationMs,
-                 tokens: s.usage?.total, why: s.detail["gap"] ?? s.detail["unverified"] ?? s.detail["error"] ?? s.detail["reason"])
+                 tokens: s.usage?.total, why: s.detail["gap"] ?? s.detail["unverified"] ?? s.detail["unsaid"] ?? s.detail["error"] ?? s.detail["reason"])
         }
         return Run(label: options.label, question: question.id, run: run, cold: options.cold, ms: ms, loadMs: load * 1000,
                    tier: turn.tier?.rawValue, outcome: turn.outcome.rawValue, reply: turn.reply,

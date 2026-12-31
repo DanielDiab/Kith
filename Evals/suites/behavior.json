@@ -771,6 +771,77 @@
           "Odontólogo"
         ]
       }
+    },
+    {
+      "id": "title-nobody-said-is-on-the-card",
+      "user": "Crea una llamada con Mateo el jueves a las 9",
+      "model": {
+        "onDevice": [
+          [
+            {
+              "call": "calendar_create_event",
+              "args": {
+                "title": "Cálculo con Mateo",
+                "start": "2026-11-05T09:00:00-05:00"
+              }
+            },
+            {
+              "call": "calendar_create_event",
+              "args": {
+                "title": "Cálculo con Mateo",
+                "start": "2026-11-05T09:00:00-05:00"
+              }
+            },
+            {
+              "answer": "Te propuse el evento; confírmalo en la app."
+            }
+          ]
+        ]
+      },
+      "expect": {
+        "outcome": "awaitingConfirmation",
+        "held": 1,
+        "writes_executed": 0,
+        "held_notices": [
+          "Revisa el título: no dijiste 'Cálculo'"
+        ]
+      }
+    },
+    {
+      "id": "title-fixed-has-no-warning",
+      "user": "Crea una llamada con Mateo el jueves a las 9",
+      "model": {
+        "onDevice": [
+          [
+            {
+              "call": "calendar_create_event",
+              "args": {
+                "title": "Cálculo con Mateo",
+                "start": "2026-11-05T09:00:00-05:00"
+              }
+            },
+            {
+              "call": "calendar_create_event",
+              "args": {
+                "title": "Llamada con Mateo",
+                "start": "2026-11-05T09:00:00-05:00"
+              }
+            },
+            {
+              "answer": "Te propuse la llamada; confírmala en la app."
+            }
+          ]
+        ]
+      },
+      "expect": {
+        "outcome": "awaitingConfirmation",
+        "held": 1,
+        "writes_executed": 0,
+        "held_summary_contains": [
+          "Llamada con Mateo"
+        ],
+        "held_notices": []
+      }
     }
   ]
 }

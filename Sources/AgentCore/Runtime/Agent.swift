@@ -119,7 +119,7 @@ public actor Agent {
         // 2. Route in code.
         let gate = ToolGate(
             registry: registry, policy: policy, client: client, pending: pending, recorder: recorder,
-            masker: masker, userText: userText, onStep: onStep)
+            masker: masker, userText: userText, earlier: history.filter { $0.role == .user }.map(\.content), onStep: onStep)
         let tools = gate.visibleSpecs()
         let instructions = Self.instructions(now: now(), timeZone: config.timeZone, language: Language.name(of: userText))
         let promptTokens = Self.estimateTokens(instructions: instructions, userText: userText, history: history, tools: tools)
@@ -191,10 +191,12 @@ public actor Agent {
                         instructions: instructions, messages: messages, tools: tools,
                         multiStep: multiStep), tools: gate)
                 await recorder.record(.model, backend.modelName, startedAt: t, tier: decision.tier, model: backend.modelName, usage: reply.usage)
+                await gate.holdSentBack()
                 if let turn = await settled() { return turn }
             } catch {
                 await recorder.record(.model, backend.modelName, status: .failed, startedAt: t, tier: decision.tier,
                                       model: backend.modelName, detail: ["error": "\(error)"])
+                await gate.holdSentBack()
                 if let turn = await settled() { return turn }
                 guard let next = await escalate(from: decision, promptTokens: promptTokens, userText: userText, recorder: recorder) else { break }
                 decision = next

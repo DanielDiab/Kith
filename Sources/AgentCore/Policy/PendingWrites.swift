@@ -10,6 +10,8 @@ public struct WriteNotice: Codable, Sendable, Equatable {
         case duplicate
         /// The data couldn't be read, so overlaps weren't checked.
         case unchecked
+        /// A word in the title that the person didn't say.
+        case title
     }
 
     public var kind: Kind

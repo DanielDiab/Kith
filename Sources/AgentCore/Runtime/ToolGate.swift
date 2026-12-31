@@ -22,6 +22,8 @@ public actor ToolGate {
     private let detector: InjectionDetector
     private let masker: PIIMasker
     private let userText: String
+    /// Everything the person wrote in this conversation: "agéndala a las 3" gets its title earlier.
+    private let conversation: String
     private let onStep: @Sendable (TurnStep) -> Void
     /// Whether the person's message asked for a change. The agent also uses it to notice a
     /// model that was asked for a change and proposed none.
@@ -38,6 +40,10 @@ public actor ToolGate {
     /// A read this turn returned planted instructions, even if the model only saw the marker.
     private var readFlaggedData = false
     private var wholeRequest = false
+    /// A write whose title has a word the person didn't say, sent back once to be fixed. If no
+    /// better one comes, it is held anyway, with a warning: nothing the person asked for is lost.
+    private var sentBack: (call: ToolCall, resolved: JSONValue, start: Date, args: String)?
+    private var askedForTitle = false
     /// nil for a client that brings its own model, like Claude over MCP: nothing is cut.
     private var room: ContextRoom?
     /// What didn't fit in the reads the current answer rests on, by call.
@@ -46,7 +52,7 @@ public actor ToolGate {
 
     public init(
         registry: ToolRegistry, policy: PermissionPolicy, client: Client, pending: PendingWriteStore,
-        recorder: TraceRecorder, masker: PIIMasker, userText: String, writeRequested: Bool? = nil,
+        recorder: TraceRecorder, masker: PIIMasker, userText: String, earlier: [String] = [], writeRequested: Bool? = nil,
         detector: InjectionDetector = InjectionDetector(), onStep: @escaping @Sendable (TurnStep) -> Void = { _ in }
     ) {
         self.onStep = onStep
@@ -58,6 +64,7 @@ public actor ToolGate {
         self.masker = masker
         self.detector = detector
         self.userText = userText
+        self.conversation = (earlier + [userText]).joined(separator: "\n")
         // An MCP client calling a write tool is an explicit request from that client; the
         // person still confirms it in the app. Inside the agent, intent comes from the message.
         self.writeRequested = writeRequested ?? WriteIntent.isRequested(in: userText)
@@ -218,11 +225,46 @@ public actor ToolGate {
             await recorder.record(.tool, call.name, status: .held, startedAt: start, detail: ["pending_id": earlier.id, "duplicate": "true"])
             return heldResult(earlier)
         }
+        let unsaid = userText.isEmpty ? [] : handler.unsaid(arguments, personSaid: conversation)
+        // Only when there is a call left to fix it with.
+        if !unsaid.isEmpty, !askedForTitle, (callCounts[call.name] ?? 0) < Self.maxCallsPerTool {
+            askedForTitle = true
+            sentBack = (call, arguments, start, args)
+            let words = unsaid.map { "“\($0)”" }.joined(separator: ", ")
+            await recorder.record(.tool, call.name, status: .failed, startedAt: start, detail: ["unsaid": unsaid.joined(separator: ", "), "args": args])
+            return ["error": .string("The person didn't say \(words). Call again with a title in the person's own words, and the same times.")]
+        }
+        return await place(call, arguments: arguments, unsaid: unsaid, handler: handler, start: start)
+    }
+
+    /// Holds the write that was sent back for its title, unless a better one took its place. The
+    /// agent calls it when the model is done.
+    public func holdSentBack() async {
+        guard let (call, arguments, start, _) = sentBack, let handler = registry.handler(named: call.name) else { return }
+        _ = await place(call, arguments: arguments, unsaid: handler.unsaid(arguments, personSaid: conversation), handler: handler, start: start)
+    }
+
+    private func place(_ call: ToolCall, arguments: JSONValue, unsaid: [String], handler: any ToolHandler, start: Date) async -> JSONValue {
+        if let waiting = sentBack, waiting.resolved == arguments || handler.corrects(waiting.resolved, with: arguments, personSaid: conversation) {
+            sentBack = nil
+        }
         let summary = await handler.preview(arguments)
-        let notices = await clean(await handler.notices(arguments), start: start)
+        var found = await handler.notices(arguments)
+        if !unsaid.isEmpty {
+            found.append(ProposalNotice(.title, source: call.name, untrustedTitle: unsaid.prefix(4).map { "'\($0)'" }.joined(separator: ", ")) {
+                handler.unsaidNotice($0)
+            })
+        }
+        let notices = await clean(found, start: start)
         let write = await pending.hold(
             tool: call.name, arguments: arguments, summary: summary, client: client,
             proposedAfterFlaggedData: readFlaggedData, notices: notices)
+        // The next model may get the title right: one card for one event. If the person already
+        // answered the first card, both stay.
+        for old in heldWrites where old.tool == call.name && old.notices.contains(where: { $0.kind == .title })
+            && handler.corrects(old.arguments, with: arguments, personSaid: conversation) {
+            if (try? await pending.reject(old.id)) != nil { heldWrites.removeAll { $0.id == old.id } }
+        }
         heldWrites.append(write)
         wholeRequest = handler.isWholeRequest(arguments, personSaid: userText)
         calledTools.append(call.name)
@@ -281,7 +323,7 @@ public actor ToolGate {
 
     /// The warnings this client may read.
     public nonisolated func visibleNotices(_ write: PendingWrite) -> [WriteNotice] {
-        write.notices.filter { n in registry.spec(named: n.source).map { policy.decide($0, for: client) == .allow } ?? false }
+        write.notices.filter { n in n.kind == .title || registry.spec(named: n.source).map { policy.decide($0, for: client) == .allow } ?? false }
     }
 
     private func sanitize(_ value: JSONValue, tool: String) -> (value: JSONValue, flagged: Int, excerpt: String) {
