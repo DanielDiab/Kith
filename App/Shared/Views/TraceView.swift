@@ -129,6 +129,7 @@ struct SpanRow: View {
         case .dataGuard:
             return "Suspicious text withheld"
         case .outputGuard:
+            if span.isByCode { return "Written by the code" }
             if span.status == .ok { return "Answer checked" }
             return span.detail["gap"] != nil ? "Sent back to the model" : "Sent back: not in your data"
         case .confirmation:
@@ -163,6 +164,7 @@ struct SpanRow: View {
             let n = Int(d["withheld_fields"] ?? "") ?? 1
             return "\(n) \(n == 1 ? "field" : "fields") in \(Self.dataName(span.name)) told the assistant what to do. No model saw \(n == 1 ? "it" : "them")."
         case .outputGuard:
+            if let written = span.codeExplanation { return written }
             if span.status == .ok {
                 let n = Int(d["claims_checked"] ?? "") ?? 0
                 return n == 0 ? "No dates, times, names or figures to check." : "\(n) dates, times, names and figures match your data."
@@ -187,7 +189,7 @@ struct SpanRow: View {
     private var icon: String {
         switch span.kind {
         case .inputGuard: return span.status == .blocked ? "hand.raised.fill" : "text.magnifyingglass"
-        case .outputGuard: return span.status == .ok ? "checkmark" : "arrow.uturn.backward"
+        case .outputGuard: return span.isByCode ? "chevron.left.forwardslash.chevron.right" : span.status == .ok ? "checkmark" : "arrow.uturn.backward"
         case .dataGuard: return "exclamationmark"
         case .route: return span.status == .escalated ? "arrow.up.forward" : "arrow.triangle.branch"
         case .model: return span.tier.map { $0 == .onDevice ? "apple.intelligence" : $0.symbol } ?? "cpu"

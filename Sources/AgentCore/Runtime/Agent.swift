@@ -91,14 +91,20 @@ public actor Agent {
         let spanish = Language.isSpanish(userText)
 
         func finish(_ reply: String, _ outcome: AgentTurn.Outcome, gate: ToolGate?, unverified: [Claim] = []) async -> AgentTurn {
+            let held = await gate?.heldWrites ?? []
+            // The card warns about the title; the answer says it too, whoever wrote it.
+            var notes = held.flatMap(\.notices).filter { $0.kind == .title && !reply.contains($0.text) }.map(\.text)
+            if case let cut = await gate?.leftOut ?? [], !cut.isEmpty { notes.append(Replies.leftOut(cut, spanish)) }
+            if !notes.isEmpty {
+                var detail = ["notes": String(notes.count)]
+                let soFar = Trace(id: "", client: client, userText: "", startedAt: started, spans: await recorder.all()).review
+                if let checked = soFar.checked { detail["claims_checked"] = String(checked) }
+                await recorder.record(.outputGuard, Self.notesByCode, startedAt: await recorder.time(), detail: detail)
+            }
+            let reply = ([reply] + notes).joined(separator: "\n\n")
             let trace = Trace(
                 id: "t\(turnCounter)", client: client, userText: masker.mask(userText), startedAt: started,
                 spans: await recorder.all())
-            let held = await gate?.heldWrites ?? []
-            var reply = reply
-            // The card warns about the title; the answer says it too, whoever wrote it.
-            for notice in held.flatMap(\.notices) where notice.kind == .title && !reply.contains(notice.text) { reply += "\n\n" + notice.text }
-            if case let cut = await gate?.leftOut ?? [], !cut.isEmpty { reply += "\n\n" + Replies.leftOut(cut, spanish) }
             return AgentTurn(
                 reply: reply, outcome: outcome, trace: trace,
                 heldWrites: held,
@@ -164,14 +170,15 @@ public actor Agent {
         let multiStep = Router.complexity(of: userText) == .complex && !asksForOverlaps
         // Without reasoning, 5 of 6 answers named the overlap and left the week itself out.
         let wantsAgenda = asksForOverlaps && Agenda.isAsked(in: userText)
-        func complete(_ reply: String) async -> String {
+        /// `facts` of the model's are in it already; nil when nothing in it is a model's.
+        func complete(_ reply: String, facts: Int?) async -> String {
             // The ones that overlap are told already: that was checked before getting here.
             let told = await gate.overlaps.flatMap(\.titles)
             guard wantsAgenda else { return reply }
             let unsaid = Agenda.missing(in: reply, of: Agenda.events(in: await gate.results), today: now(), timeZone: config.timeZone)
                 .filter { $0.isWithheld || !told.contains($0.title) }
             guard !unsaid.isEmpty else { return reply }
-            await recorder.record(.outputGuard, Self.agendaByCode, startedAt: await recorder.time(), detail: ["events": String(unsaid.count)])
+            await recorder.record(.outputGuard, Self.agendaByCode, startedAt: await recorder.time(), detail: Self.written(events: unsaid.count, facts: facts))
             return reply + "\n\n" + Replies.agenda(unsaid, spanish)
         }
         let fixedTokens = Self.estimateTokens(instructions: instructions, userText: "", history: [], tools: tools)
@@ -200,8 +207,8 @@ public actor Agent {
             return read.isEmpty ? nil : .user(Replies.withData(userText, read))
         }
         var toldOverlaps: [Overlap] = []
-        func overlapsByCode() async {
-            await recorder.record(.outputGuard, Self.overlapsByCode, startedAt: await recorder.time(), detail: ["overlaps": String(await gate.overlaps.count)])
+        func overlapsByCode(_ overlaps: [Overlap], facts: Int?) async {
+            await recorder.record(.outputGuard, Self.overlapsByCode, startedAt: await recorder.time(), detail: Self.written(overlaps: overlaps.count, facts: facts))
         }
         // A question about a whole day or week, and an answer that leaves an event out or miscounts
         // them: one correction in the whole turn, and then the code writes the list.
@@ -218,7 +225,7 @@ public actor Agent {
             guard let asked = await gate.agenda(), asked.isRead else { return nil }
             let overlaps = await gate.overlaps
             await recorder.record(.outputGuard, Self.calendarByCode, startedAt: await recorder.time(),
-                                  detail: ["events": String(asked.events.count), "overlaps": String(overlaps.count)])
+                                  detail: Self.written(events: asked.events.count, overlaps: overlaps.count, facts: nil))
             let none = asksForOverlaps && overlaps.isEmpty
             return await finish(Replies.fromTheCalendar(asked.events, overlaps: overlaps, noneOverlap: none, unverified: false, spanish), .answered, gate: gate)
         }
@@ -290,8 +297,9 @@ public actor Agent {
                             let kept = OverlapCheck.withoutDenials(reply.text, overlaps: await gate.overlaps, today: now(), timeZone: config.timeZone)
                             // The sentence that goes may be the only one that named an event.
                             if await agendaMiss(kept) != nil { toldAgenda = true; break turn }
-                            await overlapsByCode()
-                            return await finish(await complete((kept.isEmpty ? "" : kept + "\n\n") + Replies.overlaps(miss.overlaps, spanish)), .answered, gate: gate)
+                            let facts = kept.isEmpty ? nil : outputGuard.check(kept, evidence: evidence, today: now()).checkedClaims
+                            await overlapsByCode(miss.overlaps, facts: facts)
+                            return await finish(await complete((kept.isEmpty ? "" : kept + "\n\n") + Replies.overlaps(miss.overlaps, spanish), facts: facts), .answered, gate: gate)
                         }
                         if let miss { toldOverlaps = miss.overlaps }
                         if short != nil { toldAgenda = true }
@@ -304,7 +312,7 @@ public actor Agent {
                         corrections = [.assistant(reply.text), .user(told.joined(separator: "\n\n"))]
                         continue
                     }
-                    return await finish(await complete(reply.text), held.isEmpty ? .answered : .awaitingConfirmation, gate: gate)
+                    return await finish(await complete(reply.text, facts: verdict.checkedClaims), held.isEmpty ? .answered : .awaitingConfirmation, gate: gate)
                 }
                 // True but unfinished: one nudge on the same tier, then the next tier.
                 if gap == .saysEventExists || gap == .confirmationNotMentioned {
@@ -383,12 +391,16 @@ public actor Agent {
         }
         // No answer passed, but what the person asked about is in the data, and that needs no model.
         if let read = await gate.readForThePerson() {
-            await recorder.record(.outputGuard, Self.calendarByCode, startedAt: await recorder.time(), detail: ["events": String(Agenda.events(in: read).count)])
-            return await finish(Self.calendar(read, overlaps: await gate.overlaps, asked: asksForOverlaps, spanish), .answered, gate: gate)
+            let overlaps = await gate.overlaps
+            await recorder.record(.outputGuard, Self.calendarByCode, startedAt: await recorder.time(),
+                                  detail: Self.written(events: Agenda.events(in: read).count, overlaps: overlaps.count, facts: nil))
+            return await finish(Self.calendar(read, overlaps: overlaps, asked: asksForOverlaps, spanish), .answered, gate: gate)
         }
         if asksForOverlaps, case let found = await gate.overlaps, !found.isEmpty {
-            await overlapsByCode()
-            return await finish(Self.calendar(await gate.results, overlaps: found, asked: true, spanish), .answered, gate: gate)
+            let results = await gate.results
+            await recorder.record(.outputGuard, Self.calendarByCode, startedAt: await recorder.time(),
+                                  detail: Self.written(events: Agenda.events(in: results).count, overlaps: found.count, facts: nil))
+            return await finish(Self.calendar(results, overlaps: found, asked: true, spanish), .answered, gate: gate)
         }
         return await finish(Replies.safeFallback(spanish), .failedSafe, gate: gate, unverified: lastUnverified)
     }
@@ -413,6 +425,17 @@ public actor Agent {
     /// The span of an answer whose overlaps the code wrote.
     public static let overlapsByCode = "overlaps written by code"
     static let agendaByCode = "events written by the code"
+    /// The span of the notes under an answer: what didn't fit, or a title to check.
+    static let notesByCode = "notes written by the code"
+
+    /// What the code wrote, and how many checked facts of the model's are in the same answer, for
+    /// `AnswerReview`. Without `facts`, nothing in it is a model's.
+    private static func written(events: Int = 0, overlaps: Int = 0, facts: Int?) -> [String: String] {
+        var detail = ["events": String(events), "overlaps": String(overlaps)]
+        if let facts { detail["claims_checked"] = String(facts) }
+        return detail
+    }
+
     /// The span of an answer that is the calendar itself, because no model's could be verified.
     public static let calendarByCode = "calendar written by code"
 
