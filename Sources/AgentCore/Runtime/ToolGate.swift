@@ -38,6 +38,11 @@ public actor ToolGate {
     /// A read this turn returned planted instructions, even if the model only saw the marker.
     private var readFlaggedData = false
     private var wholeRequest = false
+    /// nil for a client that brings its own model, like Claude over MCP: nothing is cut.
+    private var room: ContextRoom?
+    /// What didn't fit in the reads the current answer rests on, by call.
+    private var cuts: [String: LeftOut] = [:]
+    private var newCall = false
 
     public init(
         registry: ToolRegistry, policy: PermissionPolicy, client: Client, pending: PendingWriteStore,
@@ -80,6 +85,32 @@ public actor ToolGate {
     /// tool results in its context, so it gets its own call limit to read them again.
     public func startTier() {
         callCounts = [:]
+    }
+
+    /// Before each call to a model, with everything it will read already counted.
+    public func startCall(_ room: ContextRoom) {
+        self.room = room
+        newCall = true
+    }
+
+    /// For a backend that knows the real count after a round of its own tool loop.
+    public func used(tokens: Int) {
+        if tokens > 0 { room?.used = tokens }
+    }
+
+    /// What the model behind the answer couldn't see.
+    public var leftOut: [LeftOut] { cuts.sorted { $0.key < $1.key }.map(\.value).filter { $0.items + $0.notes > 0 } }
+
+    /// The part of a clean result that fits in the model's context.
+    private func fit(_ clean: JSONValue, call: String) -> (value: JSONValue, cut: LeftOut?) {
+        guard let room else { return (clean, nil) }
+        let fitted = ResultFit.fit(clean, tokens: room.left, reserve: room.reserve)
+        self.room?.used += Tokens.estimate(fitted.result.jsonString())
+        // A model that reads again answers from the new result, not from an earlier one.
+        if newCall { cuts = [:] }
+        newCall = false
+        cuts[call] = fitted.leftOut
+        return (fitted.result, fitted.leftOut)
     }
 
     /// Reads the data a question is about, for a model that answered without reading it. The reads
@@ -147,10 +178,13 @@ public actor ToolGate {
                     .dataGuard, call.name, status: .flagged, startedAt: start,
                     detail: ["withheld_fields": String(clean.flagged), "excerpt": clean.excerpt])
             }
-            results.append(clean.value)
+            let (value, cut) = fit(clean.value, call: "\(call.name) \(args)")
+            results.append(value)
             calledTools.append(call.name)
-            await recorder.record(.tool, call.name, startedAt: start, detail: ["args": args])
-            return clean.value
+            var detail = ["args": args]
+            if let cut { detail["left_out"] = "\(cut.items) of \(cut.total) \(cut.kind), \(cut.notes) notes" }
+            await recorder.record(.tool, call.name, startedAt: start, detail: detail)
+            return value
         } catch let error as ToolError {
             await recorder.record(.tool, call.name, status: .failed, startedAt: start, detail: ["error": error.message])
             return ["error": .string(error.message)]

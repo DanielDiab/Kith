@@ -91,6 +91,9 @@ public struct ChatCompletionsBackend: LanguageBackend {
                 return ModelReply(text: Self.stripThinking(message["content"]?.stringValue ?? ""), usage: usage)
             }
             messages.append(message)
+            // The next round reads all of this again, reasoning included, plus the results.
+            let round = Self.usage(response["usage"])
+            await tools.used(tokens: round.input + round.output)
             for (i, call) in calls.enumerated() {
                 let id = call["id"]?.stringValue ?? "call_\(i)"
                 let name = call["function"]?["name"]?.stringValue ?? ""
