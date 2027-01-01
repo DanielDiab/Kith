@@ -258,7 +258,8 @@ enum Agenda {
                 let whole = counts(in: sentence)
                 guard !whole.said.isEmpty else { continue }
                 let about = days(sentence)
-                let elsewhere = [events.count, amount(about.namesADay ? about : heading)] + (leftOut > 0 ? [leftOut] : [])
+                // Without its type, Swift 6.1 on Linux takes this sum for an IndexPath.
+                let elsewhere: [Int] = [events.count, amount(about.namesADay ? about : heading)] + (leftOut > 0 ? [leftOut] : [])
                 func right(_ found: (said: [Count], singles: Int), _ allowed: [Int]) -> Bool {
                     let sum = found.said.reduce(found.singles) { $0 + $1.value }
                     return allowed.contains(sum) || found.said.contains { allowed.contains($0.value) }
