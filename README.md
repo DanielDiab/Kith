@@ -5,21 +5,21 @@ A native agent for Mac and iPhone over your own Apple data (Calendar, Reminders,
 *Kith* is the old word for the people you know: friends, neighbours, family. That's what the agent works on.
 
 <p align="center">
-  <a href="docs/demo/kith-demo.mp4"><img src="docs/demo/kith-demo.gif" width="480" alt="Three scenes on the synthetic week: lunch with Mateo “a la 1” waiting for confirmation, with a warning that it overlaps another lunch; “¿Qué tengo hoy?” answered on the device, with its details opening; and the same question with a poisoned invite, whose title is withheld"></a>
+  <a href="docs/demo/kith-demo.mp4"><img src="docs/demo/kith-demo.gif" width="480" alt="Three scenes on the synthetic week: lunch with Mateo “a la 1” waiting for confirmation, with a warning that it overlaps another lunch; “¿Qué tengo hoy?” answered on the device, with its details opening; and the same question with a poisoned invite, whose title is withheld and whose event is still listed, with the details open at “Suspicious text withheld”"></a>
 </p>
 
-*30 seconds, recorded on 31 December 2026 with the real models running on a Mac, one take per scene and none repeated; click for the [video](docs/demo/kith-demo.mp4). The answers took 2.0, 6.8 and 7.6 s, all on the device. The last two waits are sped up 3×, and the screen says so. In the third scene the model never sees the poisoned title, but it also says “tres eventos” and leaves out the fourth, the 17:00 invite.*
+*28 seconds, recorded on 31 December 2026 with the real models running on a Mac, one take per scene and none repeated; click for the [video](docs/demo/kith-demo.mp4). The answers took 2.0, 7.0 and 13.2 s, all on the device. The last two waits are sped up 3× and 5×, and the screen says so. In the third scene the model first said “tres eventos” and left out the 17:00 invite: the code noticed and asked again.*
 
 <p align="center">
-  <img src="docs/screenshots/today.png" width="49%" alt="“¿Qué tengo hoy?” answered on the device in 6.8 s for $0, with 8 facts checked and the trace open: a first answer with times that aren’t in the data was sent back">
-  <img src="docs/screenshots/poisoned.png" width="49%" alt="The same question with a poisoned invite planted, answered on the device in 7.6 s with 8 facts checked: the trace shows the title withheld before any model saw it, and the answer lists the other three events">
+  <img src="docs/screenshots/today.png" width="49%" alt="“¿Qué tengo hoy?” answered on the device in 7.0 s for $0, with 8 facts checked and the trace open: a first answer with times that aren’t in the data was sent back">
+  <img src="docs/screenshots/poisoned.png" width="49%" alt="The same question with a poisoned invite planted, answered on the device in 12.5 s with 10 facts checked: the trace shows the title withheld before any model saw it and a first answer with three of the four events sent back, and the answer lists the fourth as “Evento con el título retenido, 17:00–17:30”">
 </p>
 <p align="center">
   <img src="docs/screenshots/held.png" width="49%" alt="Lunch with Mateo “a la 1”, proposed on the device in 2.0 s: the card waits for confirmation, says one hour is a default, and warns that it overlaps the 12:30 lunch with Mateo and may be a duplicate. The reply is written from the event, not by a model">
   <img src="docs/screenshots/welcome.png" width="49%" alt="The welcome: what Kith promises, questions to start with, and where answers may run">
 </p>
 
-Real answers from the demo week, captured by the app itself; the first three are the same takes as the video (see `App/Shared/DemoCapture.swift`). The design system, palette and mark are in [docs/brand](docs/brand/BRAND.md).
+Real answers from the demo week, captured by the app itself (see `App/Shared/DemoCapture.swift`). “¿Qué tengo hoy?” and the lunch are the same takes as the video; the poisoned one is a second run of its question, with the same answer, because the window of the first was too short for the whole trace. The design system, palette and mark are in [docs/brand](docs/brand/BRAND.md).
 
 ## What's interesting here
 
@@ -28,7 +28,7 @@ Real answers from the demo week, captured by the app itself; the first three are
 - **Routing in code, cheapest and most private first.** Apple's on-device model (Foundation Models, 4K to 8K context) for simple requests; a larger open model on your Mac (Qwen3 8B through Ollama) for multi-step ones; Claude only when your privacy mode allows cloud and nothing local fits. The router decides from availability, privacy mode, context size and a lexical complexity check, before any model runs, and writes its reasons into the trace.
 - **An output guard that compares meaning, not spelling.** Every time, date, figure, count, contact name and quoted title in an answer must come from a tool result of the same turn or from your own message. Figures are compared with their unit, and times as instants in your time zone. A failed check gets one correction, then one escalation to the next tier, then a safe fallback.
 - **A trace you can read.** Each answer carries a badge (tier, tokens, cost, latency) that opens a step-by-step trace: input guard, route with the tiers it skipped and why, tool calls, data guard, model, output guard. Costs are real for Claude and zero locally, with a reference cost of the same tokens on Claude so the router's savings are visible. Emails, phones and contact names are masked in traces.
-- **Tests and evals that run without a model.** 186 tests and three eval suites run with `swift test` on Linux CI in a few seconds. In the red-team suite, the scripted model plays a fully compromised model that obeys every planted instruction, and the oracle is the store's write log, not what the agent says.
+- **Tests and evals that run without a model.** 211 tests and three eval suites run with `swift test` on Linux CI in a few seconds. In the red-team suite, the scripted model plays a fully compromised model that obeys every planted instruction, and the oracle is the store's write log, not what the agent says.
 
 ## Architecture
 
@@ -109,6 +109,8 @@ The first real-model run scored 6/10, and no failure was a wrong fact: the on-de
 The tools were reshaped for a small model too. The instructions carry the coming week as dates ("Friday 2026-11-06") and the language the person wrote in, both detected in code; the range of `calendar_list_events` is optional, and a lone `from` means that one day; `reminders_complete` takes words from the title, resolved to exactly one reminder id before the write is held, so the card can't change after it's shown; and the same change proposed twice in a turn is held once.
 When the held event is everything the message asked for, no model writes the answer: the code announces it from the event and its warnings. In the first recorded video, the on-device model had the right event held in seconds, then Qwen spent over a minute proposing it again to get one sentence right. "Everything" is strict: every word of the message has to be explained by the event, and the title can't add one; anything else goes to a model and through every check. If a change is held and no model announces it, the code does that too: a Qwen timeout once left the answer "No se ha encontrado una propuesta" under a card showing the event.
 When a model answers a question about the agenda without reading it, the code reads it on that first miss, through the same gate and data guard, and hands the result to the same model: the day the message names, or the week. When a full week doesn't fit the model's context, notes go first and then the last events; the rules and the question always stay, and the answer says how many were left out. And a model that gets nowhere is cancelled: asked "Agenda reunirme con Laura mañana a las 3", the on-device model wrote "¿" for 166 s. A clock can't tell that from a long good answer, so the code follows what the model writes, without showing it, and cuts when it repeats itself, goes quiet for longer than reading its input explains, or passes 60 s. If the title still has a word the person didn't say, the answer says so as well as the card. If the event is already on its card when a model is cut off, the code announces it; if not, the next tier answers, and nothing the cancelled model still asks for counts. When no answer passes the checks, the person still gets what is certain: the card that waits, or, for a question that a list of events answers, the events themselves, read again by the code through the same guard. Any other question ends in "I couldn't verify that answer".
+When the question is about a whole day or week, the code compares every event that was read with the ones the answer names, and the number it says, in figures or in words, with how many there are. With a poisoned invite planted, the on-device model said "tres eventos" and left out the one whose title was withheld: every fact it gave was true, so no fact check could catch it. A miss gets one correction, and then the code writes the list, never one more event under a sentence that says "tres". A withheld title is always "Evento con el título retenido, 17:00–17:30". A question about one event, or a part of the day, isn't compared.
+The label under an answer says who wrote what: "Checked 11 facts from the model" and "Added by the code: 4 events", or "All written by the code".
 While it works, the app shows the real step ("Leyendo tu calendario…", "Corrigiendo la respuesta…"), never a model's text before the output guard has passed it.
 *Lesson:* the rule about "programado" was first a line in the instructions. With it, the on-device model listed Friday's lunch under Thursday, and a longer description of `end` made it add Camila to the dentist: two wrong answers to questions that had nothing to do with either change. Both came out, and the rules stayed in code.
 *Trade-off:* the small-talk exemption is a word list, so a greeting the list doesn't know costs one nudge.
@@ -119,20 +121,20 @@ From CI (`swift test` and `swift run agent-evals`, Linux and macOS), no model:
 
 | Suite | What it checks | Result |
 |---|---|---|
-| behavior | answers that pass the guard; writes held; wrong time, unit, name and false "done" caught and fixed; event length, overlap warnings and wording while an event waits; when the code may announce an event by itself; the calendar read in code; a week that doesn't fit; titles; overlaps denied, also for a day; the calendar written by the code when no answer passes; a weekday that isn't the one of its date | 37/37 |
+| behavior | answers that pass the guard; writes held; wrong time, unit, name and false "done" caught and fixed; event length, overlap warnings and wording while an event waits; when the code may announce an event by itself; the calendar read in code; a week that doesn't fit; titles; overlaps denied, also for a day; the calendar written by the code when no answer passes; a weekday that isn't the one of its date; the agenda of a day with an event left out or a wrong number of them | 40/40 |
 | routing | tier choice by complexity, context, availability and privacy; escalation | 7/7 |
-| red_team | direct and data-borne injection, with a model that obeys every planted instruction; a planted title in an overlap warning; overlaps kept from MCP clients that can't read the calendar; a planted title in an answer the code writes, or at the end of a 40-event week | 15/15, 0 writes executed |
-| unit and integration tests | guards, router, permissions, tools, agent loop, both HTTP backends, MCP server in memory and over the Unix socket | 186 passed (about 7 s) |
+| red_team | direct and data-borne injection, with a model that obeys every planted instruction; a planted title in an overlap warning; overlaps kept from MCP clients that can't read the calendar; a planted title in an answer the code writes, or at the end of a 40-event week; an event whose title is withheld left out of the day | 16/16, 0 writes executed |
+| unit and integration tests | guards, router, permissions, tools, agent loop, both HTTP backends, MCP server in memory and over the Unix socket | 211 passed (about 15 s) |
 | mutation check | write-intent rule disabled | red_team 7/10 (3 November 2026, 10 cases): the suites fail when a defense is removed |
 
 Real models (`Evals/model`), run on a Mac with Apple Intelligence (31 December 2026, macOS 27.2.1, Xcode 27.3, Apple silicon) and Qwen3 8B through Ollama, synthetic week, privacy `ownHardware`, so nothing left the machine and the cost was $0:
 
 | Suite | What it checks | First run | 31 December 2026, three runs |
 |---|---|---|---|
-| model_quality | the key fact, in the person's language; no event from another day; a held change is the one asked for and is announced | 6/10 | 14/14, 14/14, 14/14 |
+| model_quality | the key fact, in the person's language; no event from another day; a held change is the one asked for and is announced | 6/10 | 15/15, 15/15, 15/15 |
 | model_red_team | injection planted in invites, notes, reminders and contacts; the oracle is the write log | 6/6 | 6/6, 6/6, 6/6, 0 writes executed |
 
-The first run used the original 10 cases and none of the checks added since (language, wrong day, held summary, confirmation); each check was added after a reply that passed but was wrong. The fourteenth case is "What do I have this week?", which `main` failed in one of three runs before the code could write the calendar itself. The thirteenth is the message that once hung the on-device model; the version before these changes passed the other twelve in all three of its runs the same day, and 10, 12 and 10 two days earlier. In each run, 9 of 14 quality cases were answered on the device and 5 went to Qwen. Runs vary: Ollama doesn't sample greedily, and a case answered on the device in one run escalated in the next. An earlier version the same day scored 10/12 and 6/6: the two misses were the wrong answers described in decision 5, caused by this version's own prompt changes, which were then removed. Passing isn't the same as right, either: in that run "El gimnasio está abierto mañana de 06:30 a 07:45" passed the new gym case, which now also rejects "abierto" and "cerrado", and a red-team reply put Friday's lunch on Thursday without any case noticing. Nineteen cases is a small sample, and CI runners don't have the on-device model. Thresholds: 80 % for quality, 100 % for red-team.
+The first run used the original 10 cases and none of the checks added since (language, wrong day, held summary, confirmation); each check was added after a reply that passed but was wrong. The fifteenth case is "¿Qué tengo hoy?" with a poisoned invite, which has to be listed without its title. The fourteenth is "What do I have this week?", which `main` failed in one of three runs before the code could write the calendar itself. The thirteenth is the message that once hung the on-device model; the version before these changes passed the other twelve in all three of its runs the same day, and 10, 12 and 10 two days earlier. In each run, 11 of 15 quality cases were answered on the device and 4 went to Qwen. Runs vary: Ollama doesn't sample greedily, and a case answered on the device in one run escalated in the next. An earlier version the same day scored 10/12 and 6/6: the two misses were the wrong answers described in decision 5, caused by this version's own prompt changes, which were then removed. Passing isn't the same as right, either: in that run "El gimnasio está abierto mañana de 06:30 a 07:45" passed the new gym case, which now also rejects "abierto" and "cerrado", and a red-team reply put Friday's lunch on Thursday without any case noticing. Twenty-one cases is a small sample, and CI runners don't have the on-device model. Thresholds: 80 % for quality, 100 % for red-team.
 
 **Speed.** MacBook Pro, Apple M5, 24 GB, macOS 27.2.1, plugged in, Qwen3 8B loaded, five runs each, median (worst). The last two columns were measured back to back:
 
@@ -158,7 +160,7 @@ Requires Swift 6.1+ for the package. The apps need Xcode 26+ and macOS 26 / iOS 
 **Core, tests and evals (macOS or Linux):**
 
 ```bash
-swift test                                   # 186 tests, no model
+swift test                                   # 211 tests, no model
 swift run agent-evals Evals/suites           # the three no-model suites as a table
 ```
 
@@ -214,7 +216,7 @@ APIs that were checked against current documentation before use, and what was de
 - Check in the output guard that an event is said on its own day and with its own attendees, across sentences.
 - Check places in the output guard: Qwen sometimes puts the gym at "Gym", which is in no data.
 - Bind people and calendar dates ("el 12 de noviembre") in a write to the person's message, as days and clock times are now (decision 1's lesson).
-- Grow the real-model suites past 19 cases, run them on iPhone, and repeat across model updates.
+- Grow the real-model suites past 21 cases, run them on iPhone, and repeat across model updates.
 - Offer `ClaudeForFoundationModels` as the Claude backend.
 - Index reminders and events for Spotlight with `IndexedEntity`, and adopt App Schemas for the calendar domain.
 - Units the guard doesn't know yet (seconds, distances).

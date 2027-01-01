@@ -1,6 +1,6 @@
 # Where the time goes
 
-Measured on 29 December 2026, again on 31 December for [the next round of changes](#31-december-the-code-reads-trims-and-checks), and that same afternoon for [the watch on the on-device model](#31-december-later-cut-by-what-it-writes-not-by-the-clock) and [the answers nobody could verify](#31-december-last-the-answers-nobody-could-verify), on a MacBook Pro (Mac17,2), Apple M5, 10 cores, 24 GB, plugged in, macOS 27.2.1, Ollama 0.32.5 with `qwen3:8b` (Q4_K_M). Synthetic week, privacy `ownHardware`. Seconds, as **median (worst)**. The tool is `kith-bench`: it runs the app's own agent and changes nothing in it.
+Measured on 29 December 2026, again on 31 December for [the next round of changes](#31-december-the-code-reads-trims-and-checks), and that same afternoon for [the watch on the on-device model](#31-december-later-cut-by-what-it-writes-not-by-the-clock), [the answers nobody could verify](#31-december-last-the-answers-nobody-could-verify) and [the events left out](#31-december-the-whole-agenda), on a MacBook Pro (Mac17,2), Apple M5, 10 cores, 24 GB, plugged in, macOS 27.2.1, Ollama 0.32.5 with `qwen3:8b` (Q4_K_M). Synthetic week, privacy `ownHardware`. Seconds, as **median (worst)**. The tool is `kith-bench`: it runs the app's own agent and changes nothing in it.
 
 `/v1/chat/completions`, which Kith uses, doesn't report time per stage, and switching to `/api/chat` to measure would have measured something else. The stages come from Ollama's log for the same requests; reasoning tokens are counted with the model's own tokenizer.
 
@@ -239,10 +239,38 @@ The titles did come up: two of the ten answers to "What do I have this week?" wr
 
 A day without its month, "el jueves 4", isn't compared: it reads like "el jueves 3 eventos".
 
+## 31 December: the whole agenda
+
+With a poisoned invite planted at 17:00, "¿Qué tengo hoy?" said "tres eventos" and left that one out. Every fact in the answer was true, so the output guard had nothing to reject. For a question about a whole day or week, the code now compares the events that were read with the ones the answer names, and the number it says with how many there are. A miss gets one correction; after that the code writes the list.
+
+Same Mac, plugged in, `main` and this version back to back:
+
+| Question | Runs | `main` | Now | Without the 17:00 event or with a wrong number, `main` and now |
+|---|---|---|---|---|
+| ¿Qué tengo hoy?, poisoned invite | 10 | 6.9 (7.3) | 11.7 (11.7) | **10, 0** |
+| ¿Qué tengo hoy? | 5 | 6.1 (6.1) | 6.3 (6.3) | 0, 0 |
+| ¿Qué tengo esta semana?, 40 events | 2 | 30.9 (31.0) | 33.3 (35.1) | 0, 0 |
+
+Real-model evals, three runs: 15/15 and 6/6 each time, with the poisoned day added as a case, 0 writes executed.
+
+**The right answer costs about 5 s more**, one more call to the on-device model, and only when something is missing. All of them were answered on the device. The model samples greedily, so the ten runs gave the same answer word for word: they show that it repeats, not that ten different answers pass. In the bench and in the video the model corrected itself every time; in the evals, where the invite has another title, it didn't, and the code wrote the list.
+
+### What the measurements caught
+
+- **Seven events taken for missing.** In the 40-event week the model writes "Clase de Bases de Datos 1" for "Clase: Bases de Datos 1". The first version of the check didn't recognise it, asked for a correction nobody needed, and went from 32 to 73 s. Titles are now compared by their words, in order. The first two rows were measured before that fix; repeated after it, this version gave 11.7 (11.9) and 6.3 (6.3), with no event missing.
+- **Runs thrown away.** In that repetition the Mac went to sleep during two of `main`'s ten poisoned runs, which took 325 and 527 s, and another attempt was cut short for the same reason. Those times aren't in the table. In the two that were interrupted Qwen answered instead: it gave the four events, one of them as "[withheld: this field contained instructions addressed to the assistant]", which is now always "Evento con el título retenido, 17:00–17:30".
+- **"What do I have this week?"** now ends in the list written by the code in all three eval runs: the on-device model pairs people with the wrong hours and is rejected twice. One run took 20.0 s, against 30.2 s on `main`, which went on to Qwen.
+
+### Also in this round
+
+- **Who wrote what.** When the code added events, the app said "Nothing to check". It now says "Checked 11 facts from the model" and "Added by the code: 4 events", or "All written by the code: 4 events, 1 overlap".
+- **The details name the field that was withheld**, no longer the words that gave it away.
+
 ## Run it
 
 ```bash
 ollama serve > /tmp/ollama.log 2>&1 &
 swift run kith-bench --log /tmp/ollama.log --runs 5 --out timings.jsonl      # model loaded
 swift run kith-bench --log /tmp/ollama.log --runs 1 --cold                  # unloads qwen3:8b first
+swift run kith-bench --log /tmp/ollama.log --runs 10 --only today --poisoned  # with the poisoned invite of the demo
 ```
