@@ -180,7 +180,7 @@ struct CallWatchTests {
         let endless = EndlessBackend(writes: "¿")
         let h = try await Harness(backends: [endless], privacy: .deviceOnly)
         let turn = await h.agent.respond(to: "¿Qué tengo hoy?")
-        #expect(turn.outcome == .answered && turn.reply.contains("Odontólogo: mié 4 nov 2026, 10:00–10:45"), "\(turn.reply)")
+        #expect(turn.outcome == .answered && turn.reply.contains("mié 4 nov 2026:\n- Odontólogo, 10:00–10:45"), "\(turn.reply)")
         _ = await endless.release()
     }
 

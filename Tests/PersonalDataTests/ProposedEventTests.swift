@@ -138,13 +138,13 @@ struct WaitingWordsTests {
             [call, .init(answer: "Te lo propuse; falta tu confirmación.")],
             [.init(call: "calendar_list_events", args: today), .init(answer: "Sí, ya está agendado.")],
             [.init(answer: "Todavía no: falta tu confirmación.")],
-            [.init(call: "calendar_list_events", args: today), .init(answer: "Tienes programada la revisión a las 14:00.")],
+            [.init(call: "calendar_list_events", args: today), .init(answer: "Tienes Odontólogo a las 10:00, programada la revisión con Camila a las 14:00 y Entrevista técnica a las 15:00.")],
         ])
         let h = try await Harness(backends: [model], privacy: .deviceOnly)
         let first = await h.agent.respond(to: said)
         #expect(await h.agent.respond(to: "¿Ya quedó el almuerzo?").reply == "Todavía no: falta tu confirmación.")
         try await h.agent.reject(try #require(first.heldWrites.first).id)
-        #expect(await h.agent.respond(to: "¿Qué tengo hoy?").reply == "Tienes programada la revisión a las 14:00.")
+        #expect(await h.agent.respond(to: "¿Qué tengo hoy?").reply == "Tienes Odontólogo a las 10:00, programada la revisión con Camila a las 14:00 y Entrevista técnica a las 15:00.")
     }
 
     @Test func aHeldEventReplacesAnEarlierTiersQuestion() async throws {
@@ -227,7 +227,7 @@ struct WholeRequestTests {
         let small = ScriptedBackend(steps: [.init(call: "calendar_list_events", args: ["from": "2026-11-04"]), .init(answer: "A las 23:59.")])
         let local = ScriptedBackend(tier: .localOpen, modelName: "qwen3:8b", steps: [.init(answer: "Odontólogo a las 10:00.")])
         let h = try await Harness(backends: [small, local], privacy: .ownHardware)
-        _ = await h.agent.respond(to: "¿Qué tengo hoy?") { seen.add($0) }
+        _ = await h.agent.respond(to: "¿A qué hora es el odontólogo?") { seen.add($0) }
         #expect(seen.all == [
             .thinking(.onDevice), .tool("calendar_list_events"), .answering, .reviewing,
             .correcting, .tool("calendar_list_events"), .answering, .reviewing, .thinking(.localOpen), .reviewing,

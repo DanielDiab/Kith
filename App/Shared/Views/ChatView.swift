@@ -35,6 +35,9 @@ struct ChatView: View {
             .onChange(of: model.busy) {
                 if model.busy { withAnimation(.snappy) { proxy.scrollTo("thinking", anchor: .bottom) } }
             }
+            .onChange(of: model.revealedStep) {
+                if let step = model.revealedStep { withAnimation(.easeInOut(duration: 1)) { proxy.scrollTo(step, anchor: .center) } }
+            }
             .safeAreaInset(edge: .top, spacing: 0) {
                 if !model.pending.isEmpty {
                     PendingWritesView()
@@ -460,19 +463,12 @@ struct TurnStatus: Equatable {
         case .failedSafe:
             out.append(TurnStatus(symbol: "xmark.shield.fill", text: "Couldn't verify, so no answer", color: .kithCoral))
         case .answered, .awaitingConfirmation:
-            let review = turn.trace.spans.last(where: { $0.kind == .outputGuard && $0.status == .ok })
-            let checked = review?.detail["claims_checked"].flatMap(Int.init) ?? 0
-            if review?.name == Agent.writtenByCode {
-                out.append(TurnStatus(symbol: "checkmark.shield.fill", text: "Written from the event, not by a model", color: .kithLeaf))
-            } else if review?.name == Agent.calendarByCode {
-                out.append(TurnStatus(symbol: "checkmark.shield.fill", text: "Written from your calendar, not by a model", color: .kithLeaf))
-            } else if review?.name == Agent.overlapsByCode {
-                out.append(TurnStatus(symbol: "checkmark.shield.fill", text: "Overlaps written from your calendar, not by a model", color: .kithLeaf))
-            } else if checked > 0 {
-                out.append(TurnStatus(symbol: "checkmark.shield.fill",
-                                      text: "Checked \(checked) \(checked == 1 ? "fact" : "facts") against your data", color: .kithLeaf))
-            } else {
-                out.append(TurnStatus(symbol: "checkmark.shield", text: "Nothing to check", color: .kithMuted))
+            for label in turn.trace.review.labels {
+                switch label.kind {
+                case .checked: out.append(TurnStatus(symbol: "checkmark.shield.fill", text: label.text, color: .kithLeaf))
+                case .code: out.append(TurnStatus(symbol: "chevron.left.forwardslash.chevron.right", text: label.text, color: .kithLeaf))
+                case .nothingToCheck: out.append(TurnStatus(symbol: "checkmark.shield", text: label.text, color: .kithMuted))
+                }
             }
         }
         if turn.outcome == .awaitingConfirmation {

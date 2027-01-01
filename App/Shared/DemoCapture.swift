@@ -23,7 +23,9 @@
     /// `<name>.json` with when the question was asked and answered and what the trace measured.
     /// `scripts/make-demo.swift` turns those into the README video. `lead`, `hold` and
     /// `detailsHold` are the seconds the welcome, the answer and its open details stay on screen.
-    /// `still` is the window size and look of the screenshot, taken of that same answer.
+    /// `reveal` is the kind of step the details scroll to, instead of their end. `still` is the window
+    /// size and look of the screenshot, taken of that same answer; a taller window is used if its
+    /// details don't fit.
     ///
     /// The window has to be in front the whole time, or macOS draws its title bar grey: a scene
     /// doesn't start without it, and `<name>.json` counts the frames drawn while it wasn't.
@@ -46,6 +48,7 @@
         var lead: Double?
         var hold: Double?
         var detailsHold: Double?
+        var reveal: String?
         var still: Still?
 
         struct Still: Decodable {
@@ -95,6 +98,7 @@
                         resize(width: still.width, height: still.height, dark: still.dark ?? false)
                         if still.details ?? false { withAnimation(.snappy) { model.expandTraces = true } }
                         try? await Task.sleep(for: .seconds(1.5))
+                        await growToFit()
                     }
                     if let dir { await snapshot(to: dir.appendingPathComponent("\(scene.name).png")) }
                 }
@@ -128,6 +132,7 @@
             if let p = scene.privacy, let mode = PrivacyMode(rawValue: p) { s.privacy = mode }
             await model.apply(s)
             model.expandTraces = false
+            model.revealedStep = nil
             #if os(macOS)
                 resize(width: scene.width, height: scene.height, dark: scene.dark ?? false)
             #endif
@@ -202,9 +207,15 @@
                     recorder.mark("details")
                     withAnimation(.snappy) { model.expandTraces = true }
                     let reading = scene.detailsHold ?? 8
-                    try? await Task.sleep(for: .seconds(reading / 2))
-                    await scrollToEnd(of: window)
-                    try? await Task.sleep(for: .seconds(reading / 2))
+                    if let kind = scene.reveal, let trace = model.items.last?.turn?.trace, let span = trace.spans.last(where: { $0.kind.rawValue == kind }) {
+                        try? await Task.sleep(for: .seconds(0.4))
+                        model.revealedStep = trace.anchor(span)
+                        try? await Task.sleep(for: .seconds(1 + reading))
+                    } else {
+                        try? await Task.sleep(for: .seconds(reading / 2))
+                        await scrollToEnd(of: window)
+                        try? await Task.sleep(for: .seconds(reading / 2))
+                    }
                 }
                 recorder.mark("end")
                 if let error = await recorder.finish() { log("recording failed: \(error)") }
@@ -225,13 +236,39 @@
                 log("recorded \(recorder.frames) frames, \(recorder.unfocusedFrames) out of focus")
             }
 
-            /// Scrolls the conversation to its end over a second, if it doesn't fit.
-            private static func scrollToEnd(of window: NSWindow) async {
+            private static func conversation(in window: NSWindow) -> NSScrollView? {
                 func find(_ view: NSView) -> NSScrollView? {
                     if let scroll = view as? NSScrollView, (scroll.documentView?.frame.height ?? 0) > 200 { return scroll }
                     return view.subviews.lazy.compactMap(find).first
                 }
-                guard let content = window.contentView, let scroll = find(content), let document = scroll.documentView else {
+                return window.contentView.flatMap(find)
+            }
+
+            /// macOS keeps a window inside the screen, and a long trace is taller than a laptop's.
+            private static func allowTallerThanTheScreen(_ window: NSWindow) {
+                let selector = #selector(NSWindow.constrainFrameRect(_:to:))
+                guard let method = class_getInstanceMethod(type(of: window), selector) else { return }
+                let same: @convention(block) (NSWindow, NSRect, NSScreen?) -> NSRect = { _, frame, _ in frame }
+                class_replaceMethod(type(of: window), selector, imp_implementationWithBlock(same), method_getTypeEncoding(method))
+            }
+
+            /// Makes the window as tall as the conversation, so a screenshot cuts nothing off.
+            private static func growToFit() async {
+                if let window = mainWindow { allowTallerThanTheScreen(window) }
+                for _ in 0..<3 {
+                    guard let window = mainWindow, let scroll = conversation(in: window), let document = scroll.documentView else { return }
+                    let insets = scroll.contentInsets
+                    let hidden = document.frame.height - (scroll.contentView.bounds.height - insets.top - insets.bottom)
+                    log("conversation \(document.frame.height), hidden \(hidden), window \(window.frame.height)")
+                    guard hidden > 0.5 else { return }
+                    resize(width: window.frame.width, height: (window.frame.height + hidden).rounded(.up), dark: NSApp.appearance?.name == .darkAqua)
+                    try? await Task.sleep(for: .seconds(0.6))
+                }
+            }
+
+            /// Scrolls the conversation to its end over a second, if it doesn't fit.
+            private static func scrollToEnd(of window: NSWindow) async {
+                guard let scroll = conversation(in: window), let document = scroll.documentView else {
                     return log("no scroll view to move")
                 }
                 let clip = scroll.contentView

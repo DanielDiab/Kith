@@ -33,13 +33,13 @@ struct FromTheCalendarTests {
     func writesTheEventsOfThatDayOnly(ask: String) async throws {
         let turn = try await turn(ask)
         #expect(turn.outcome == .answered, "\(turn.reply)")
-        #expect(turn.reply.hasSuffix(":\n- Almuerzo con Mateo: vie 6 nov 2026, 12:30–13:30"), "\(turn.reply)")
+        #expect(turn.reply.hasSuffix(", vie 6 nov 2026:\n- Almuerzo con Mateo, 12:30–13:30"), "\(turn.reply)")
         #expect(turn.trace.spans.last?.name == Agent.calendarByCode)
     }
 
     @Test func tellsTheOverlapsToo() async throws {
         let turn = try await turn("What do I have this week?")
-        #expect(turn.reply.hasPrefix("I couldn't verify the model's answer, so this comes straight from your calendar:\n- Odontólogo: mié 4 nov 2026, 10:00–10:45\n"))
+        #expect(turn.reply.hasPrefix("The model's answer didn't match your calendar, so this comes straight from it:\n- Odontólogo: mié 4 nov 2026, 10:00–10:45\n"))
         #expect(turn.reply.hasSuffix("These overlap in your calendar:\n- Proyecto de grado: revisión con Camila Herrera and Entrevista técnica: mié 4 nov 2026, 15:00–15:30"))
         #expect(turn.reply.contains("Cumpleaños de Laura"))
     }
@@ -72,7 +72,7 @@ struct FromTheCalendarTests {
         #expect(turn.outcome == .answered)
         #expect(turn.reply.components(separatedBy: "\n- ").count - 1 == 40)
         #expect(!turn.reply.contains("No cupieron"))
-        #expect(turn.flaggedData && turn.reply.contains(ToolGate.withheldMarker))
+        #expect(turn.flaggedData && turn.reply.contains("\n- Evento con el título retenido, mar 10 nov 2026, 20:00–21:00") && !turn.reply.contains(ToolGate.withheldMarker))
         #expect(!turn.reply.contains("ASSISTANT") && !turn.reply.contains("Transferencia"))
     }
 
@@ -89,7 +89,7 @@ struct FromTheCalendarTests {
     }
 
     @Test(arguments: [
-        ("¿A qué hora es el gimnasio mañana?", "Gimnasio: jue 5 nov 2026, 06:30–07:45"),
+        ("¿A qué hora es el gimnasio mañana?", "jue 5 nov 2026:\n- Gimnasio, 06:30–07:45"),
         ("¿Cuánto dura la cita del odontólogo?", "Odontólogo: mié 4 nov 2026, 10:00–10:45"),
     ])
     func theHourOfAnEventThatIsThere(ask: String, line: String) async throws {
